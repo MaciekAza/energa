@@ -85,7 +85,20 @@ $run = "C:\Users\01006589\Desktop\model\pilot-run-01"
 
 To jest krótki test działania. Na CPU i 8 GB RAM trening może trwać długo. Przy mniej niż 5 zdjęciach te same zdjęcia mogą trafić do treningu i walidacji, więc wynik walidacji nie ocenia jakości na nowych zdjęciach.
 
-## 7. Zapisz podglądy masek
+## 7. Pełniejszy trening na całym zbiorze
+
+Uruchom dopiero po konwersji COCO i po tym, jak krótki test potwierdzi, że przygotowanie kafelków działa. `--limit 100000` obejmie wszystkie zdjęcia (limit jest większy niż typowy zbiór). `--epochs 10` oznacza 10 przebiegów treningu. Przy 8 GB RAM nie ustawiaj `--max-tiles 0`, bo oznacza brak limitu dodatnich kafelków na każde zdjęcie.
+
+Użyj nowego folderu wynikowego dla tego przebiegu:
+
+```powershell
+$run = "C:\Users\01006589\Desktop\model\pilot-run-full-01"
+.\venv\Scripts\python.exe .\train_local.py --coco $coco --images $data --limit 100000 --background-images 5 --max-tiles 16 --tile-size 512 --overlap 128 --resolution 384 --orientation raw --epochs 10 --threads 4 --out $run
+```
+
+To może działać wiele godzin na CPU. Jeśli komputer zacznie brakować pamięci albo będzie zbyt wolny, przerwij `Ctrl+C` i uruchom nowy przebieg z mniejszym `--max-tiles` lub `--epochs`. Wyniki będą w `$run\model`.
+
+## 8. Zapisz podglądy masek
 
 Po udanym treningu:
 
