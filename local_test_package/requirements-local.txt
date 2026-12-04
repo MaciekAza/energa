@@ -1,0 +1,3 @@
+# RF-DETR-Seg is Apache-2.0; pin the package so a future release cannot change the API.
+rfdetr[train]==1.13.0
+opencv-python-headless>=4.10,<5
