@@ -150,11 +150,23 @@ def main():
         return
     root = path(a.images)
     samples = {}
+    missing_images = []
     for i in ids:
         filename = root.joinpath(*rels[i].parts)
         print(f'LOAD_IMAGE image_id={i} file={rels[i]}', flush=True)
-        samples[i] = prepare(filename, images[i], anns[i], a.orientation)
-    print(f'INPUT_OK images={len(samples)}', flush=True)
+        try:
+            samples[i] = prepare(filename, images[i], anns[i], a.orientation)
+        except FileNotFoundError:
+            missing_images.append(i)
+            print(f'SKIP_MISSING_IMAGE image_id={i} file={rels[i]}', flush=True)
+    ids = [i for i in ids if i in samples]
+    if not ids:
+        raise ValueError('No readable annotated images remain after skipping missing image files')
+    image_counts = Counter(cats[cid][1] for i in ids for cid in {ann['category_id'] for ann in anns[i]})
+    print(
+        f'INPUT_OK images={len(samples)} skipped_missing={len(missing_images)} classes={dict(image_counts)}',
+        flush=True,
+    )
     if a.check_only:
         return
 

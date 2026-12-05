@@ -11,13 +11,13 @@
       "args": [
         "build",
         "-t",
-        "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/maskrcnn-cpu1:pretrained-v2",
+        "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/maskrcnn-cpu1:pretrained-v3",
         "."
       ]
     }
   ],
   "images": [
-    "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/maskrcnn-cpu1:pretrained-v2"
+    "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/maskrcnn-cpu1:pretrained-v3"
   ],
   "options": {
     "logging": "CLOUD_LOGGING_ONLY"
