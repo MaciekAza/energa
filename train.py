@@ -131,8 +131,8 @@ def main():
     mode.add_argument('--coco-only', action='store_true')
     mode.add_argument('--check-only', action='store_true')
     a = p.parse_args()
-    if not (1 <= a.limit <= 100 and 1 <= a.epochs <= 10 and 1 <= a.threads <= 16):
-        p.error('Allowed: limit 1..100, epochs 1..10, threads 1..16')
+    if not (1 <= a.limit <= 1000 and 1 <= a.epochs <= 10 and 1 <= a.threads <= 16):
+        p.error('Allowed: limit 1..1000, epochs 1..10, threads 1..16')
     if not a.coco_only and not a.images:
         p.error('--images is required')
     if not (a.coco_only or a.check_only) and not a.out:
@@ -169,12 +169,26 @@ def main():
 
     import torch
     import torchvision
-    from torchvision.models.detection import maskrcnn_resnet50_fpn
+    from torchvision.models.detection import (
+        MaskRCNN_ResNet50_FPN_Weights, maskrcnn_resnet50_fpn,
+    )
+    from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
+    from torchvision.models.detection.mask_rcnn import MaskRCNNPredictor
     from torchvision.transforms.functional import pil_to_tensor
     torch.manual_seed(42)
     torch.set_num_threads(a.threads)
     cfg = {'num_classes': len(cats)+1, 'min_size': 384, 'max_size': 640}
-    model = maskrcnn_resnet50_fpn(weights=None, weights_backbone=None, **cfg).train()
+    # Keep COCO-pretrained backbone and proposal features, and replace the
+    # class-specific heads for this dataset's categories.
+    model = maskrcnn_resnet50_fpn(
+        weights=MaskRCNN_ResNet50_FPN_Weights.DEFAULT,
+        min_size=cfg['min_size'], max_size=cfg['max_size'],
+    )
+    box_features = model.roi_heads.box_predictor.cls_score.in_features
+    model.roi_heads.box_predictor = FastRCNNPredictor(box_features, cfg['num_classes'])
+    mask_features = model.roi_heads.mask_predictor.conv5_mask.in_channels
+    model.roi_heads.mask_predictor = MaskRCNNPredictor(mask_features, 256, cfg['num_classes'])
+    model.train()
     opt = torch.optim.SGD(model.parameters(), lr=0.001, momentum=0.9)
     history = []
     total = a.epochs * len(ids)
@@ -200,7 +214,9 @@ def main():
             print(f"TRAIN_STEP_OK step={row['step']}/{total} image_id={i} loss={row['loss']:.5f} mask_loss={row['loss_mask']:.5f}", flush=True)
     summary = {'torch': str(torch.__version__), 'torchvision': str(torchvision.__version__),
                'epochs': a.epochs, 'image_count': len(ids), 'class_image_counts': dict(image_counts),
-               'architecture': 'maskrcnn_resnet50_fpn', 'initial_weights': 'random', 'seed': 42,
+               'architecture': 'maskrcnn_resnet50_fpn',
+               'initial_weights': 'COCO pretrained; dataset-specific prediction heads initialized randomly',
+               'seed': 42,
                'orientation': a.orientation, 'steps': history}
     with TemporaryDirectory() as work:
         local = Path(work)

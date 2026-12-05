@@ -1,6 +1,19 @@
-# Mask R-CNN CPU: nowa paczka do Cloud Build
+# Mask R-CNN CPU: Cloud Build and Agent Platform
 
-Uzyj dolaczonego PDF. Wgraj ten ZIP bez rozpakowania do prywatnego Cloud Storage.
-W `build-request.json` jest tresc zadania budowy. Otworz ten plik lokalnie w edytorze tekstu i podmien wartosci zgodnie z PDF. Nie wgrywaj go osobno do bucketa.
-Po zbudowaniu uzyj URI z Artifact Registry w konsoli Agent Platform jako Custom container.
-`--limit=1 --epochs=1` wykonuje jeden krok tej samej sieci. `--limit=20 --epochs=1` czyta 20 roznych oznaczonych zdjec i wykonuje 20 krokow. `--check-only` odczytuje obrazy i tworzy maski, ale nie trenuje i nic nie zapisuje. `--coco-only` nie potrzebuje zdjec ani bibliotek ML. Kazda probe treningowa kieruj do nowego prefiksu --out. Jeden worker CPU, bez klastra ani endpointu. Model inicjalizowany losowo; brak walidacji i wag startowych. Nie jest to model produkcyjny.
+Upload `maskrcnn_cpu_pilot_pretrained.zip` to the code bucket, then submit the included `build-request.json` in Cloud Build. The build downloads and caches torchvision's COCO-pretrained Mask R-CNN weights in the image. Use the resulting `pretrained-v2` image for the Agent Platform job.
+
+The trainer supports up to 1000 annotated images and 10 epochs. It starts from COCO-pretrained weights, replaces the class-specific heads for the dataset, and trains on CPU. With 710 selected images, one epoch means 710 optimizer steps. Allow enough job runtime and use a new `--out` prefix for each run.
+
+For all 710 photos in folder `S`, use these training arguments:
+
+```text
+--coco=gs://images_prj-d-fotodron-02-7f169c/S/annotations/coco_instance_segmentation.json
+--images=gs://images_prj-d-fotodron-02-7f169c/S/images/
+--out=gs://images_prj-d-fotodron-02-7f169c/S/runs/maskrcnn-cpu-s-710x1-pretrained-01/
+--limit=710
+--epochs=1
+```
+
+`eligible` in the `COCO_OK` log is the number of annotated images. `--limit=710` requires at least 710 eligible images. The output directory must be new. Artifacts are `model.pt`, `training_metrics.json`, and `selected_images.json`.
+
+This is a CPU pilot, not a production training recipe: it resizes images to at most 640 pixels and does not compute validation mAP. Check the Cloud Build and training job logs, set a suitable maximum runtime, and review expected costs before starting the full run.

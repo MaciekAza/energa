@@ -2,7 +2,7 @@
   "source": {
     "storageSource": {
       "bucket": "images_code_prj-d-fotodron-02-7f169c",
-      "object": "maskrcnn_cpu_pilot.zip"
+      "object": "maskrcnn_cpu_pilot_pretrained.zip"
     }
   },
   "steps": [
@@ -11,13 +11,13 @@
       "args": [
         "build",
         "-t",
-        "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/maskrcnn-cpu1:pilot-v1",
+        "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/maskrcnn-cpu1:pretrained-v2",
         "."
       ]
     }
   ],
   "images": [
-    "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/maskrcnn-cpu1:pilot-v1"
+    "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/maskrcnn-cpu1:pretrained-v2"
   ],
   "options": {
     "logging": "CLOUD_LOGGING_ONLY"
