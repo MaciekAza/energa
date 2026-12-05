@@ -1,0 +1,30 @@
+https://docs.cloud.google.com/build/docs/api/reference/rest/v1/projects.locations.builds/create#try-it
+Trening modelu w Google Cloud
+1. Dane i kod
+Zdjęcia: images_prj-d-fotodron-02-7f169c. Każdy z folderów I, L i S zawiera annotations/ (plik COCO JSON) i images/ (zdjęcia w wysokiej rozdzielczości).
+Kod: images_code_prj-d-fotodron-02-7f169c. Prześlij plik ZIP z kodem; Dockerfile umieść bezpośrednio w głównym katalogu archiwum. W tym samym buckecie znajdziesz CSV z przypisaniem zdjęć do słupów lub łączników. Przypisania mogą zawierać błędy.
+2. Budowa obrazu Docker
+Otwórz Cloud Build: projects.locations.builds.create i wybierz Try this method.
+parent: projects/prj-d-fotodron-02-7f169c/locations/europe-central2
+projectId: prj-d-fotodron-02-7f169c
+Request body: wklej JSON z przykładowego ZIP-a. W source.storageSource.object wpisz nazwę swojego archiwum. W steps i images zamień maskrcnn-cpu1:pilot-v1 na własną nazwę i tag. Użyj tej samej wartości w obu miejscach.
+Wyłącz API Key, zostaw Google OAuth 2.0 i kliknij Execute. Przed uruchomieniem treningu sprawdź, czy obraz jest w repozytorium dockertest.
+3. Uruchomienie treningu
+Otwórz Custom jobs i sprawdź, czy region to europe-central2. Kliknij Train new model, potem Continue. Zostaw opcję Train new model i wpisz własną nazwę.
+W Select Cloud KMS key wybierz Enter key manually i wklej:
+projects/prj-c-kms-a3887d/locations/europe-central2/keyRings/dev-pl-keyring/cryptoKeys/dev-pl-fotodron-02-vertex-key1
+Wybierz Custom container i wskaż zbudowany obraz. Pole Output zostaw puste, jeśli ścieżkę zapisu określa kod.
+Arguments — przykład dla folderu S:
+--coco=gs://images_prj-d-fotodron-02-7f169c/S/annotations/coco_instance_segmentation.json
+--images=gs://images_prj-d-fotodron-02-7f169c/S/images/
+--out=gs://images_prj-d-fotodron-02-7f169c/S/runs/maskrcnn-cpu-smoke-01/
+--limit=1
+--epochs=1
+Pomiń hiperparametry. W Compute and pricing wybierz Deploy to new worker pool, a na początek ustaw typ maszyny na n1-standard-4. Pozostałe ustawienia zostaw domyślne. Kliknij Continue, a potem Start training. Po zakończeniu treningu model znajdziesz pod ścieżką wskazaną w --out.
+Uwagi
+•	PyTorch: w Dockerfile instaluj wersję CPU, nie GPU.
+•	Testy: ogranicz liczbę zdjęć lub epok. Nie musisz upraszczać sieci.
+•	Wykresy: zapisuj je automatycznie w buckecie ze zdjęciami.
+•	Koszty: w grudniu alert projektu jest ustawiony na 100 USD. Przekroczenie progu nie zatrzyma treningu.
+•	Działania na komputerach wykonujesz na własną odpowiedzialność.
+
