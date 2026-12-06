@@ -1,12 +1,14 @@
 """Run the project's trained Mask R-CNN on every image in a local folder."""
 
 import argparse
+import math
 from pathlib import Path
 
 import numpy as np
 import torch
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 from torchvision.models.detection import maskrcnn_resnet50_fpn
+from torchvision.ops import nms
 from torchvision.transforms.functional import pil_to_tensor
 
 
@@ -36,53 +38,151 @@ def load_model(weights_path):
     return model, checkpoint
 
 
-def prepare_image(filename, orientation):
-    # Match the training pipeline's bounded 640 px input, including JPEG draft
-    # decoding so large aerial photos do not need to be held at full resolution.
+def prepare_original(filename, orientation):
     with Image.open(filename) as src:
-        if src.format == "JPEG":
-            src.draft("RGB", (640, 640))
-        image = ImageOps.exif_transpose(src) if orientation == "exif" else src.copy()
-        image = image.convert("RGB")
-    image.thumbnail((640, 640), Image.Resampling.BILINEAR)
-    return image
+        original = ImageOps.exif_transpose(src) if orientation == "exif" else src.copy()
+        return original.convert("RGB")
 
 
-def tint_mask(image, mask, color):
-    mask_image = Image.fromarray((mask.astype(np.uint8) * 255), mode="L")
-    color_layer = Image.new("RGBA", image.size, (*color, 92))
-    transparent = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    return Image.composite(color_layer, transparent, mask_image)
+def tile_starts(length, tile_size, overlap):
+    if length <= tile_size:
+        return [0]
+    stride = tile_size - overlap
+    starts = list(range(0, length - tile_size + 1, stride))
+    if starts[-1] != length - tile_size:
+        starts.append(length - tile_size)
+    return starts
 
 
-def render_predictions(image, prediction, labels_by_id, score_threshold, mask_threshold):
-    result = image.convert("RGBA")
-    draw = ImageDraw.Draw(result)
+def collect_detections(prediction, score_threshold, scale_x=1.0, scale_y=1.0, offset_x=0, offset_y=0):
     scores = prediction["scores"].detach().cpu().tolist()
     labels = prediction["labels"].detach().cpu().tolist()
     boxes = prediction["boxes"].detach().cpu().tolist()
     masks = prediction["masks"].detach().cpu().numpy()
+    height, width = masks.shape[-2:]
+    detections = []
 
-    kept = [i for i, score in enumerate(scores) if score >= score_threshold]
-    # Paint low-confidence instances first so stronger detections remain visible.
-    kept.sort(key=lambda i: scores[i])
-    for i in kept:
-        color = PALETTE[(labels[i] - 1) % len(PALETTE)]
-        mask = masks[i, 0] >= mask_threshold
-        if mask.shape != (image.height, image.width):
-            mask = np.asarray(
-                Image.fromarray(mask.astype(np.uint8) * 255).resize(
-                    image.size, Image.Resampling.NEAREST
-                )
-            ) > 0
-        result.alpha_composite(tint_mask(image, mask, color))
-
+    for i, score in enumerate(scores):
+        if score < score_threshold:
+            continue
         x1, y1, x2, y2 = boxes[i]
-        draw.rectangle((x1, y1, x2, y2), outline=color, width=2)
-        label = labels_by_id.get(labels[i], f"class_{labels[i]}")
-        draw.text((max(0, x1), max(0, y1 - 14)), f"{label} {scores[i]:.2f}", fill=color)
+        mx1 = max(0, min(width - 1, math.floor(x1)))
+        my1 = max(0, min(height - 1, math.floor(y1)))
+        mx2 = max(mx1 + 1, min(width, math.ceil(x2)))
+        my2 = max(my1 + 1, min(height, math.ceil(y2)))
 
-    return result.convert("RGB"), len(kept)
+        out_x1 = max(0, math.floor(offset_x + x1 * scale_x))
+        out_y1 = max(0, math.floor(offset_y + y1 * scale_y))
+        out_x2 = max(out_x1 + 1, math.ceil(offset_x + x2 * scale_x))
+        out_y2 = max(out_y1 + 1, math.ceil(offset_y + y2 * scale_y))
+        target_size = (out_x2 - out_x1, out_y2 - out_y1)
+
+        mask_crop = Image.fromarray(
+            np.clip(masks[i, 0, my1:my2, mx1:mx2] * 255, 0, 255).astype(np.uint8),
+            mode="L",
+        )
+        if mask_crop.size != target_size:
+            mask_crop = mask_crop.resize(target_size, Image.Resampling.BILINEAR)
+        detections.append({
+            "score": float(score),
+            "label": int(labels[i]),
+            "box": (out_x1, out_y1, out_x2, out_y2),
+            "mask": np.asarray(mask_crop),
+        })
+    return detections
+
+
+def suppress_duplicates(detections, iou_threshold=0.5):
+    kept = []
+    for label in sorted({item["label"] for item in detections}):
+        group = [item for item in detections if item["label"] == label]
+        boxes = torch.tensor([item["box"] for item in group], dtype=torch.float32)
+        scores = torch.tensor([item["score"] for item in group], dtype=torch.float32)
+        kept.extend(group[i] for i in nms(boxes, scores, iou_threshold).tolist())
+    return sorted(kept, key=lambda item: item["score"], reverse=True)
+
+
+def infer_full_image(model, image, device, score_threshold):
+    model_image = image.copy()
+    model_image.thumbnail((640, 640), Image.Resampling.BILINEAR)
+    tensor = pil_to_tensor(model_image).float().div_(255).to(device)
+    with torch.inference_mode():
+        prediction = model([tensor])[0]
+    return collect_detections(
+        prediction,
+        score_threshold,
+        scale_x=image.width / model_image.width,
+        scale_y=image.height / model_image.height,
+    )
+
+
+def infer_tiles(model, image, device, score_threshold, tile_size, overlap):
+    detections = []
+    xs = tile_starts(image.width, tile_size, overlap)
+    ys = tile_starts(image.height, tile_size, overlap)
+    total = len(xs) * len(ys)
+    tile_number = 0
+    for y0 in ys:
+        for x0 in xs:
+            tile_number += 1
+            tile = image.crop((x0, y0, min(x0 + tile_size, image.width), min(y0 + tile_size, image.height)))
+            tensor = pil_to_tensor(tile).float().div_(255).to(device)
+            with torch.inference_mode():
+                prediction = model([tensor])[0]
+            found = collect_detections(
+                prediction, score_threshold, offset_x=x0, offset_y=y0
+            )
+            detections.extend(found)
+            print(f"TILE {tile_number}/{total} detections={len(found)}", flush=True)
+    return suppress_duplicates(detections)
+
+
+def render_predictions(original, detections, labels_by_id, mask_threshold):
+    result = original.convert("RGBA")
+    draw = ImageDraw.Draw(result)
+    line_width = max(2, min(original.size) // 1000)
+    font_size = min(48, max(14, min(original.size) // 120))
+    font_path = Path("C:/Windows/Fonts/arial.ttf")
+    try:
+        font = ImageFont.truetype(str(font_path), font_size) if font_path.is_file() else ImageFont.load_default()
+    except OSError:
+        font = ImageFont.load_default()
+
+    # Paint weaker detections first so stronger masks remain visible.
+    for item in sorted(detections, key=lambda row: row["score"]):
+        label_id = item["label"]
+        score = item["score"]
+        out_x1, out_y1, out_x2, out_y2 = item["box"]
+        patch_size = (out_x2 - out_x1, out_y2 - out_y1)
+        color = PALETTE[(label_id - 1) % len(PALETTE)]
+
+        mask_image = Image.fromarray(item["mask"], mode="L")
+        mask_image = mask_image.point(lambda value: 255 if value >= mask_threshold * 255 else 0)
+        # Add a bright, thick contour as well as a translucent fill so masks
+        # remain visible over detailed aerial photos.
+        inner = mask_image.filter(ImageFilter.MinFilter(3))
+        edge = ImageChops.subtract(mask_image, inner).filter(ImageFilter.MaxFilter(3))
+        color_layer = Image.new("RGBA", patch_size, (*color, 78))
+        transparent = Image.new("RGBA", patch_size, (0, 0, 0, 0))
+        result.alpha_composite(Image.composite(color_layer, transparent, mask_image), dest=(out_x1, out_y1))
+        edge_layer = Image.new("RGBA", patch_size, (*color, 255))
+        result.alpha_composite(Image.composite(edge_layer, transparent, edge), dest=(out_x1, out_y1))
+
+        draw.rectangle((out_x1, out_y1, out_x2, out_y2), outline=color, width=line_width)
+        label = labels_by_id.get(label_id, f"class_{label_id}")
+        text = f"{label} {score:.2f}"
+        text_box = draw.textbbox((0, 0), text, font=font)
+        text_width = text_box[2] - text_box[0]
+        text_height = text_box[3] - text_box[1]
+        text_x = out_x1
+        text_y = max(0, out_y1 - text_height - 6)
+        draw.rectangle(
+            (text_x, text_y, min(original.width, text_x + text_width + 8), text_y + text_height + 6),
+            fill=(0, 0, 0, 180),
+        )
+        draw.text((text_x + 4, text_y + 2), text, font=font, fill=(*color, 255))
+
+    return result.convert("RGB"), len(detections)
 
 
 def main():
@@ -93,8 +193,10 @@ def main():
     parser.add_argument("--images", required=True, help="Folder to scan recursively")
     parser.add_argument("--out", required=True, help="Folder for images with masks")
     parser.add_argument("--score-threshold", type=float, default=0.25)
-    parser.add_argument("--mask-threshold", type=float, default=0.5)
+    parser.add_argument("--mask-threshold", type=float, default=0.3)
     parser.add_argument("--limit", type=int, default=0, help="Optional maximum; 0 means all")
+    parser.add_argument("--tile-size", type=int, default=1536, help="High-resolution tile size; 0 disables tiling")
+    parser.add_argument("--overlap", type=int, default=256, help="Overlap between tiles")
     args = parser.parse_args()
 
     source = Path(args.images).expanduser().resolve()
@@ -108,6 +210,10 @@ def main():
         parser.error("Thresholds must be between 0 and 1")
     if args.limit < 0:
         parser.error("--limit must be zero or a positive number")
+    if args.tile_size < 0 or (args.tile_size and args.tile_size < 640):
+        parser.error("--tile-size must be 0 or at least 640")
+    if args.tile_size and not 0 <= args.overlap < args.tile_size:
+        parser.error("--overlap must be >= 0 and smaller than --tile-size")
 
     files = [
         p for p in sorted(source.rglob("*"))
@@ -132,17 +238,25 @@ def main():
     failed = 0
     for index, filename in enumerate(files, start=1):
         try:
-            image = prepare_image(filename, orientation)
-            tensor = pil_to_tensor(image).float().div_(255).to(device)
-            with torch.inference_mode():
-                prediction = model([tensor])[0]
+            original = prepare_original(filename, orientation)
+            if args.tile_size:
+                detections = infer_tiles(
+                    model, original, device, args.score_threshold,
+                    args.tile_size, args.overlap,
+                )
+            else:
+                detections = suppress_duplicates(
+                    infer_full_image(model, original, device, args.score_threshold)
+                )
             rendered, count = render_predictions(
-                image, prediction, labels_by_id,
-                args.score_threshold, args.mask_threshold,
+                original, detections, labels_by_id, args.mask_threshold
             )
             destination = output / filename.relative_to(source)
             destination.parent.mkdir(parents=True, exist_ok=True)
-            rendered.save(destination)
+            if destination.suffix.lower() in {".jpg", ".jpeg"}:
+                rendered.save(destination, quality=95, subsampling=0, optimize=True)
+            else:
+                rendered.save(destination)
             succeeded += 1
             print(f"[{index}/{len(files)}] OK detections={count} {filename}", flush=True)
         except Exception as exc:
