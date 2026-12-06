@@ -17,3 +17,15 @@ For all 710 photos in folder `S`, use these training arguments:
 `eligible` in the `COCO_OK` log is the number of annotated images. Missing image files are reported as `SKIP_MISSING_IMAGE` and excluded from that run; `INPUT_OK` shows the actual number used. The output directory must be new. Artifacts are `model.pt`, `training_metrics.json`, and `selected_images.json`.
 
 This is a CPU pilot, not a production training recipe: it resizes images to at most 640 pixels and does not compute validation mAP. Check the Cloud Build and training job logs, set a suitable maximum runtime, and review expected costs before starting the full run.
+
+## Local prediction overlays
+
+Download `model.pt` from the successful run's `--out` folder. Install the CPU PyTorch wheels and the small inference dependencies, then run `predict_maskrcnn_local.py` on a folder. The script scans subfolders and saves annotated copies under the output folder.
+
+```powershell
+py -3.11 -m venv .venv-maskrcnn
+.\.venv-maskrcnn\Scripts\python.exe -m pip install --upgrade pip
+.\.venv-maskrcnn\Scripts\python.exe -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1 torchvision==0.24.1
+.\.venv-maskrcnn\Scripts\python.exe -m pip install -r .\requirements-inference.txt
+.\.venv-maskrcnn\Scripts\python.exe .\predict_maskrcnn_local.py --weights "C:\path\to\model.pt" --images "C:\path\to\photos" --out "C:\path\to\predictions" --score-threshold 0.25
+```
