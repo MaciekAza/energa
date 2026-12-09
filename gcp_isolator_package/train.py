@@ -142,6 +142,26 @@ def read_verified_negative_ids(value, images_root, images, rels, anns):
     return ids
 
 
+def read_verified_negative_files(value, images_root):
+    """Resolve manually reviewed image paths without requiring COCO image records."""
+    tokens = [token.strip() for token in value.replace(';', ',').split(',') if token.strip()]
+    if len(tokens) < 2:
+        raise ValueError('Provide at least two verified-negative image file names')
+    items, seen = [], set()
+    for token in tokens:
+        rel = PurePosixPath(token.replace('\\', '/'))
+        if not rel.parts or rel.is_absolute() or '..' in rel.parts or ':' in str(rel):
+            raise ValueError(f'Negative image path must be relative to --images: {token}')
+        key = str(rel)
+        if key in seen:
+            raise ValueError(f'Duplicate verified-negative image path: {key}')
+        if not images_root.joinpath(*rel.parts).is_file():
+            raise FileNotFoundError(f'Verified negative image does not exist: {key}')
+        items.append((key, rel))
+        seen.add(key)
+    return items
+
+
 def tile_starts(length, size=640, overlap=128):
     if length <= size:
         return [0]
@@ -273,7 +293,7 @@ def evaluate(model, samples, names, torch, pil_to_tensor, confidence=0.5, mask_i
     negative_examples = []
     model.eval()
     with torch.no_grad():
-    for sample in samples:
+        for sample in samples:
             with Image.open(sample['image_path']) as image_file:
                 image = pil_to_tensor(image_file.convert('RGB')).float() / 255.0
             target = target_for_sample(sample, torch, pil_to_tensor)
@@ -482,8 +502,9 @@ def main():
     p.add_argument('--images')
     p.add_argument('--out')
     p.add_argument('--verified-negative-ids', help='Comma-separated COCO image IDs manually checked to contain no insulators')
-    p.add_argument('--limit', type=int, default=20)
-    p.add_argument('--epochs', type=int, default=1)
+    p.add_argument('--verified-negative-files', help='Comma-separated paths relative to --images, manually checked to contain no insulators')
+    p.add_argument('--limit', type=int, help='Optional cap on annotated source images; default uses all eligible images')
+    p.add_argument('--epochs', type=int, default=10)
     p.add_argument('--threads', type=int, default=4)
     p.add_argument('--validation-fraction', type=float, default=0.2)
     p.add_argument('--seed', type=int, default=42)
@@ -494,8 +515,8 @@ def main():
     mode.add_argument('--coco-only', action='store_true')
     mode.add_argument('--check-only', action='store_true')
     a = p.parse_args()
-    if not (1 <= a.limit <= 1000 and 1 <= a.epochs <= 10 and 1 <= a.threads <= 16):
-        p.error('Allowed: limit 1..1000, epochs 1..10, threads 1..16')
+    if ((a.limit is not None and a.limit < 1) or not (1 <= a.epochs <= 10 and 1 <= a.threads <= 16)):
+        p.error('Allowed: limit >=1 when provided; epochs 1..10; threads 1..16')
     if not (0.05 <= a.validation_fraction <= 0.5):
         p.error('validation-fraction must be between 0.05 and 0.5')
     if a.tile_size != 640:
@@ -504,16 +525,17 @@ def main():
         p.error('min-mask-area must be positive')
     if not a.coco_only and not a.images:
         p.error('--images is required')
-    if not a.coco_only and not a.verified_negative_ids:
-        p.error('--verified-negative-ids is required for training; unlabeled images are not assumed negative')
+    if not a.coco_only and not (a.verified_negative_ids or a.verified_negative_files):
+        p.error('Provide --verified-negative-ids or --verified-negative-files; unlabeled images are not assumed negative')
+    if a.verified_negative_ids and a.verified_negative_files:
+        p.error('Use only one of --verified-negative-ids or --verified-negative-files')
     if not (a.coco_only or a.check_only) and not a.out:
         p.error('--out is required for training')
     print('APP_STARTED', flush=True)
     images, rels, cats, anns, counts = read_coco(path(a.coco))
     ids = order_samples(anns, counts)
-    if a.limit > len(ids):
-        p.error(f'--limit exceeds {len(ids)} annotated images')
-    ids = ids[:a.limit]
+    if a.limit is not None:
+        ids = ids[:a.limit]
     names = {label: name for label, name in cats.values()}
     category_labels = {cid: label for cid, (label, _) in cats.items()}
     category_names = {cid: name for cid, (_, name) in cats.items()}
@@ -545,11 +567,15 @@ def main():
     torch.set_num_threads(a.threads)
 
     if a.verified_negative_ids:
-        negative_ids = read_verified_negative_ids(a.verified_negative_ids, root, images, rels, anns)
+        negative_items = [(image_id, rels[image_id]) for image_id in
+                          read_verified_negative_ids(a.verified_negative_ids, root, images, rels, anns)]
+    elif a.verified_negative_files:
+        negative_items = read_verified_negative_files(a.verified_negative_files, root)
     else:
-        negative_ids = []
+        negative_items = []
     pos_train_ids, pos_val_ids = split_images(ids, anns, a.validation_fraction, a.seed)
-    neg_order = list(negative_ids)
+    negative_by_key = {str(key): rel for key, rel in negative_items}
+    neg_order = list(negative_by_key)
     random.Random(a.seed).shuffle(neg_order)
     neg_val_count = max(1, round(len(neg_order) * a.validation_fraction))
     neg_val_count = min(len(neg_order) - 1, neg_val_count)
@@ -592,12 +618,12 @@ def main():
 
         neg_train_candidates, neg_val_samples = [], []
         for image_id in neg_train_ids:
-            rel_name = rels[image_id]
+            rel_name = negative_by_key[image_id]
             coordinates = image_tile_coordinates(root.joinpath(*rel_name.parts),
                                                  tile_size=a.tile_size, orientation=a.orientation)
             neg_train_candidates.extend((image_id, x, y) for x, y in coordinates)
         for image_id in sorted(neg_val_ids):
-            rel_name = rels[image_id]
+            rel_name = negative_by_key[image_id]
             neg_val_samples.extend(prepare_negative_tiles(
                 root.joinpath(*rel_name.parts), image_id, rel_name, neg_val_dir,
                 tile_size=a.tile_size, orientation=a.orientation))
@@ -611,7 +637,7 @@ def main():
             selected_by_image[image_id].append((x, y))
         train_negative_samples = []
         for image_id, coordinates in selected_by_image.items():
-            rel_name = rels[image_id]
+            rel_name = negative_by_key[image_id]
             train_negative_samples.extend(prepare_negative_tiles(
                 root.joinpath(*rel_name.parts), image_id, rel_name, neg_train_dir,
                 tile_size=a.tile_size, orientation=a.orientation, coordinates=coordinates))
@@ -680,8 +706,10 @@ def main():
             'seed': a.seed, 'validation_fraction': a.validation_fraction,
             'positive_train': [{'image_id': i, 'file_name': str(rels[i])} for i in pos_train_ids],
             'positive_validation': [{'image_id': i, 'file_name': str(rels[i])} for i in pos_val_ids],
-            'verified_negative_train': [{'image_id': i, 'file_name': str(rels[i])} for i in neg_train_ids],
-            'verified_negative_validation': [{'image_id': i, 'file_name': str(rels[i])} for i in sorted(neg_val_ids)],
+            'verified_negative_train': [{'image_id': i if isinstance(i, int) else None,
+                                         'file_name': str(negative_by_key[i])} for i in neg_train_ids],
+            'verified_negative_validation': [{'image_id': i if isinstance(i, int) else None,
+                                              'file_name': str(negative_by_key[i])} for i in sorted(neg_val_ids)],
             'unlabeled_not_verified_as_negative': True,
         }
         manifest = [{'crop_id': sample['tile_id'], 'source_image_id': sample['source_id'],

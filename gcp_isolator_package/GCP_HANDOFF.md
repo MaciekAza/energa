@@ -103,9 +103,9 @@ Po sprawdzeniu smoke testu wybierz wi?kszy `--limit` (np. 20), potem wi?cej epok
 
 Ta sekcja opisuje aktualny `train.py` i zastepuje starsze informacje o braku walidacji oraz artefaktach w sekcjach 3, 6.3 i 7.
 
-Trening wymaga `--verified-negative-ids`: liste ID z `images[]` w COCO, recznie sprawdzonych jako zdjecia bez izolatorow, rozdzielonych przecinkami. Nie trzeba zmieniac COCO ani dodawac zdjec. ID musi wskazywac istniejacy plik w `I/images/` oraz zdjecie bez adnotacji. Niepotwierdzone zdjecia bez adnotacji sa pomijane. Wymagane sa co najmniej dwa potwierdzone negatywy, aby oddzielic trening od walidacji.
+Domyslnie `--limit` jest pominiety i trening bierze wszystkie zdjecia z adnotacjami w COCO. Domyslnie uruchamia 10 epok (maksymalna wartosc obslugiwana przez skrypt) i dzieli dane 80/20 na trening i walidacje. Trening wymaga listy recznie sprawdzonych zdjec bez izolatorow. Jesli sa w COCO bez adnotacji, uzyj `--verified-negative-ids` z ID z `images[]`. Jesli nie ma ich w COCO, uzyj `--verified-negative-files` z nazwami lub sciezkami wzglednymi wobec `I/images/`, rozdzielonymi przecinkami. Nie trzeba zmieniac COCO ani dodawac zdjec. Wszystkie wskazane pliki musza istniec. Niepotwierdzone zdjecia bez adnotacji sa pomijane. Wymagane sa co najmniej dwa potwierdzone negatywy, aby oddzielic trening od walidacji.
 
-Przyklad argumentu: `--verified-negative-ids=12345,12346,12347`. Podzial 80/20 jest deterministyczny (seed 42), na poziomie zrodlowych zdjec. Negatywne kafelki treningowe sa probkowane w proporcji maksymalnie 1 na 3 pozytywne. Walidacja uzywa siatki 640x640 z zakladka 128 px; puste kafelki ze zdjec zawierajacych adnotacje sa pomijane, bo brak adnotacji w ich obszarze nie dowodzi braku izolatora.
+Przyklad argumentu dla zdjec spoza COCO: `--verified-negative-files=IMG_001.jpg,folder/IMG_002.jpg`. Podzial 80/20 jest deterministyczny (seed 42), na poziomie zrodlowych zdjec. Negatywne kafelki treningowe sa probkowane w proporcji maksymalnie 1 na 3 pozytywne. Walidacja uzywa siatki 640x640 z zakladka 128 px; puste kafelki ze zdjec zawierajacych adnotacje sa pomijane, bo brak adnotacji w ich obszarze nie dowodzi braku izolatora.
 
 Artefakty nowego joba: `model.pt`, `training_metrics.json`, `selected_images.json`, `split_manifest.json`, `validation_metrics.json`, `training_losses.png`, `validation_metrics.png` oraz `validation_examples.png`. Metryki masek liczone sa przy IoU >= 0.5 i progu pewnosci 0.5. Uzyj nowego, pustego prefiksu, np. `gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-crops-validation-v1/`.
 
@@ -115,9 +115,7 @@ Wybierz obraz `europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertes
 --coco=gs://images_prj-d-fotodron-02-7f169c/I/annotations/coco_instance_segmentation.json
 --images=gs://images_prj-d-fotodron-02-7f169c/I/images/
 --out=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-crops-validation-v1/
---verified-negative-ids=12345,12346,12347
---limit=20
---epochs=1
+--verified-negative-files=IMG_001.jpg,folder/IMG_002.jpg
 --orientation=exif
 --tile-size=640
 --min-mask-area=32
