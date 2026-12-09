@@ -1,0 +1,26 @@
+{
+  "source": {
+    "storageSource": {
+      "bucket": "images_code_prj-d-fotodron-02-7f169c",
+      "object": "isolator_crops_gcp_valneg_v2.zip"
+    }
+  },
+  "steps": [
+    {
+      "name": "gcr.io/cloud-builders/docker",
+      "args": [
+        "build",
+        "-t",
+        "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:valneg-v2",
+        "."
+      ]
+    }
+  ],
+  "images": [
+    "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:valneg-v2"
+  ],
+  "options": {
+    "logging": "CLOUD_LOGGING_ONLY"
+  },
+  "timeout": "1800s"
+}

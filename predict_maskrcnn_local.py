@@ -122,8 +122,10 @@ def infer_tiles(model, image, device, score_threshold, tile_size, overlap):
     ys = tile_starts(image.height, tile_size, overlap)
     total = len(xs) * len(ys)
     tile_number = 0
-    for y0 in ys:
-        for x0 in xs:
+    for y_index, y0 in enumerate(ys):
+        core_top = 0 if y_index == 0 else (ys[y_index - 1] + tile_size + y0) / 2
+        core_bottom = image.height if y_index == len(ys) - 1 else (y0 + tile_size + ys[y_index + 1]) / 2
+        for x_index, x0 in enumerate(xs):
             tile_number += 1
             tile = image.crop((x0, y0, min(x0 + tile_size, image.width), min(y0 + tile_size, image.height)))
             tensor = pil_to_tensor(tile).float().div_(255).to(device)
@@ -132,6 +134,13 @@ def infer_tiles(model, image, device, score_threshold, tile_size, overlap):
             found = collect_detections(
                 prediction, score_threshold, offset_x=x0, offset_y=y0
             )
+            core_left = 0 if x_index == 0 else (xs[x_index - 1] + tile_size + x0) / 2
+            core_right = image.width if x_index == len(xs) - 1 else (x0 + tile_size + xs[x_index + 1]) / 2
+            found = [
+                item for item in found
+                if core_left <= (item["box"][0] + item["box"][2]) / 2 < core_right
+                and core_top <= (item["box"][1] + item["box"][3]) / 2 < core_bottom
+            ]
             detections.extend(found)
             print(f"TILE {tile_number}/{total} detections={len(found)}", flush=True)
     return suppress_duplicates(detections)
@@ -195,8 +204,8 @@ def main():
     parser.add_argument("--score-threshold", type=float, default=0.25)
     parser.add_argument("--mask-threshold", type=float, default=0.3)
     parser.add_argument("--limit", type=int, default=0, help="Optional maximum; 0 means all")
-    parser.add_argument("--tile-size", type=int, default=1536, help="High-resolution tile size; 0 disables tiling")
-    parser.add_argument("--overlap", type=int, default=256, help="Overlap between tiles")
+    parser.add_argument("--tile-size", type=int, default=None, help="Override model tile size; 0 disables tiling")
+    parser.add_argument("--overlap", type=int, default=None, help="Override overlap between tiles")
     args = parser.parse_args()
 
     source = Path(args.images).expanduser().resolve()
@@ -210,10 +219,6 @@ def main():
         parser.error("Thresholds must be between 0 and 1")
     if args.limit < 0:
         parser.error("--limit must be zero or a positive number")
-    if args.tile_size < 0 or (args.tile_size and args.tile_size < 640):
-        parser.error("--tile-size must be 0 or at least 640")
-    if args.tile_size and not 0 <= args.overlap < args.tile_size:
-        parser.error("--overlap must be >= 0 and smaller than --tile-size")
 
     files = [
         p for p in sorted(source.rglob("*"))
@@ -231,7 +236,14 @@ def main():
     model.to(device)
     orientation = checkpoint.get("orientation", "exif")
     labels_by_id = {int(k): str(v) for k, v in checkpoint["label_to_name"].items()}
-    print(f"MODEL_READY device={device} classes={labels_by_id}", flush=True)
+    model_config = checkpoint.get("model_config", {})
+    tile_size = args.tile_size if args.tile_size is not None else model_config.get("tile_size", 0)
+    overlap = args.overlap if args.overlap is not None else model_config.get("overlap", 256)
+    if tile_size < 0 or (tile_size and tile_size < 640):
+        parser.error("--tile-size must be 0 or at least 640")
+    if tile_size and not 0 <= overlap < tile_size:
+        parser.error("--overlap must be >= 0 and smaller than --tile-size")
+    print(f"MODEL_READY device={device} classes={labels_by_id} tile_size={tile_size} overlap={overlap}", flush=True)
     print(f"IMAGES_FOUND count={len(files)}", flush=True)
 
     succeeded = 0
@@ -239,10 +251,10 @@ def main():
     for index, filename in enumerate(files, start=1):
         try:
             original = prepare_original(filename, orientation)
-            if args.tile_size:
+            if tile_size:
                 detections = infer_tiles(
                     model, original, device, args.score_threshold,
-                    args.tile_size, args.overlap,
+                    tile_size, overlap,
                 )
             else:
                 detections = suppress_duplicates(

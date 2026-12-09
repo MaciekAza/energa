@@ -1,33 +1,17 @@
-# Mask R-CNN CPU: Cloud Build and Agent Platform
+# Mask R-CNN: instance-centered crop training for GCP
 
-Upload `maskrcnn_cpu_pilot_pretrained.zip` to the code bucket, then submit the included `build-request.json` in Cloud Build. The build downloads and caches torchvision's COCO-pretrained Mask R-CNN weights in the image. Use the resulting `pretrained-v3` image for the Agent Platform job.
+This package trains one 640x640 crop per annotated COCO instance. The crop is centered on that isolator and keeps its original pixels; no full 11664x8750 frame is shrunk into one training example. COCO polygons become masks. All categories except `_background_` are mapped to model classes, so the I dataset can train LPG_60_5, LWP_8_20, and LWP_8_24.
 
-The trainer supports up to 1000 annotated images and 10 epochs. It starts from COCO-pretrained weights, replaces the class-specific heads for the dataset, and trains on CPU. With 710 selected images, one epoch means 710 optimizer steps. Allow enough job runtime and use a new `--out` prefix for each run.
+## Build and run
 
-For all 710 photos in folder `S`, use these training arguments:
+Upload this flat archive to the code bucket and submit `build-request.json` in Cloud Build APIs Explorer. Then create a custom training pipeline in Agent Platform/Vertex AI with the built Artifact Registry image. Use `GCP_TRAINING_SETUP.md` for exact console clicks and sample arguments.
 
-```text
---coco=gs://images_prj-d-fotodron-02-7f169c/S/annotations/coco_instance_segmentation.json
---images=gs://images_prj-d-fotodron-02-7f169c/S/images/
---out=gs://images_prj-d-fotodron-02-7f169c/S/runs/maskrcnn-cpu-s-710x1-pretrained-01/
---limit=710
---epochs=1
-```
+The container downloads torchvision's COCO-pretrained Mask R-CNN weights while building; training replaces the classifier and mask heads for the dataset classes. Vertex training runs on CPU.
 
-`eligible` in the `COCO_OK` log is the number of annotated images. Missing image files are reported as `SKIP_MISSING_IMAGE` and excluded from that run; `INPUT_OK` shows the actual number used. The output directory must be new. Artifacts are `model.pt`, `training_metrics.json`, and `selected_images.json`.
+## Crop behavior
 
-This is a CPU pilot, not a production training recipe: it resizes images to at most 640 pixels and does not compute validation mAP. Check the Cloud Build and training job logs, set a suitable maximum runtime, and review expected costs before starting the full run.
+Each annotated isolator creates its own centered 640x640 crop. Every other annotated instance visible in that crop is also included with its own polygon and class, so nearby labeled isolators are not treated as background. The same isolator can appear in more than one crop when crops overlap. Background-only crops are off by default. Images smaller than a crop are padded with black pixels.
 
-## Local prediction overlays
+`tile_images.py` splits inference photos into 640x640 tiles with 128px overlap and writes `tiles.json` mapping each tile back to its source coordinates. Reconstructing predictions on the original photo requires applying those offsets and merging overlapping masks.
 
-Download `model.pt` from the successful run's `--out` folder. Install the CPU PyTorch wheels and the small inference dependencies, then run `predict_maskrcnn_local.py` on a folder. The script scans subfolders and saves annotated copies under the output folder. It analyzes a 640 px copy but writes the overlays on the original full-resolution photos; JPEG outputs are saved at quality 95.
-
-```powershell
-py -3.11 -m venv .venv-maskrcnn
-.\.venv-maskrcnn\Scripts\python.exe -m pip install --upgrade pip
-.\.venv-maskrcnn\Scripts\python.exe -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1 torchvision==0.24.1
-.\.venv-maskrcnn\Scripts\python.exe -m pip install -r .\requirements-inference.txt
-.\.venv-maskrcnn\Scripts\python.exe .\predict_maskrcnn_local.py --weights "C:\path\to\model.pt" --images "C:\path\to\photos" --out "C:\path\to\predictions" --score-threshold 0.25 --mask-threshold 0.3 --limit 3 --tile-size 1536 --overlap 256
-```
-
-Tiled inference is the default (`--tile-size 1536 --overlap 256`). Start with `--limit 3`; remove `--limit 3` to process every image after reviewing the overlays. Use `--tile-size 0` to disable tiling.
+This is a pilot, not a validated production model. The script does not compute validation mAP. Start with one short job, inspect logs and crop outputs, then choose a larger run. The model's crop-centered training distribution and sliding-window inference distribution are similar in size but not identical.
