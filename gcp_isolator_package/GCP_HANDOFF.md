@@ -107,7 +107,7 @@ Domyslnie `--limit` jest pominiety i trening bierze wszystkie zdjecia z adnotacj
 
 Przyklad argumentu dla zdjec spoza COCO: `--verified-negative-files=IMG_001.jpg,folder/IMG_002.jpg`. Podzial 80/20 jest deterministyczny (seed 42), na poziomie zrodlowych zdjec. Negatywne kafelki treningowe sa probkowane w proporcji maksymalnie 1 na 3 pozytywne. Walidacja uzywa siatki 640x640 z zakladka 128 px; puste kafelki ze zdjec zawierajacych adnotacje sa pomijane, bo brak adnotacji w ich obszarze nie dowodzi braku izolatora.
 
-Artefakty nowego joba: `model.pt`, `training_metrics.json`, `selected_images.json`, `split_manifest.json`, `validation_metrics.json`, `training_losses.png`, `validation_metrics.png` oraz `validation_examples.png`. Metryki masek liczone sa przy IoU >= 0.5 i progu pewnosci 0.5. Uzyj nowego, pustego prefiksu, np. `gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-crops-validation-v1/`.
+Artefakty nowego joba: `model.pt`, `training_metrics.json`, `selected_images.json`, `split_manifest.json`, `validation_metrics.json`, `training_losses.png`, `validation_metrics.png`, `confusion_matrix.png` oraz `validation_examples.png`. Macierz pomylek ma wiersze jako klasy rzeczywiste, kolumny jako klasy przewidziane i dodatkowa klase `background` dla pominietych obiektow oraz falszywych wykryc. Metryki masek liczone sa przy IoU >= 0.5 i progu pewnosci 0.5. Uzyj nowego, pustego prefiksu, np. `gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-crops-validation-v1/`.
 
 Wybierz obraz `europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:valvis-v1` z aktualnego `build-request.json`. Przyklad argumentow joba:
 
@@ -129,14 +129,22 @@ Zbuduj obraz `valvis-v1` z powyzszego ZIP-a. Nastepnie uruchom osobny custom tra
 
 ```text
 predict-validation
---model=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-v1/model.pt
+--model=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-3ep-v1/model.pt
 --coco=gs://images_prj-d-fotodron-02-7f169c/I/annotations/coco_instance_segmentation.json
 --images=gs://images_prj-d-fotodron-02-7f169c/I/images/
---split-manifest=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-v1/split_manifest.json
---out=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-v1/validation_previews/
+--split-manifest=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-3ep-v1/split_manifest.json
+--out=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-3ep-v1/validation_previews/
+--score-threshold=0.65
+--batch-size=4
 ```
 
-Zastap `isolator-final-v1` prefiksem z ukonczonego treningu. Job zapisze pomniejszone zdjecia walidacyjne z kolorowymi maskami, nazwami klas i wynikiem pewnosci oraz `predictions.json`. Nie wykonuje ponownego treningu.
+Zastap `isolator-final-3ep-v1` prefiksem z ukonczonego treningu. Job zapisze podglady zdjec walidacyjnych w natywnych kafelkach 640x640, z kolorowymi maskami, nazwami klas i wynikiem pewnosci oraz `predictions.json`. Czas kazdego zdjecia i srednia sa w `prediction_timing.json`; sa tez wypisywane jako `PREDICT_IMAGE_DONE` w logu. Nie wykonuje ponownego treningu.
+
+## 11. Porownanie lekkich filtrow kafelkow
+
+Do testu trzech bramek przed Mask R-CNN uzyj `gate_benchmark_10_arguments.txt`. Pierwsza wartosc `gate-benchmark` uruchamia benchmark, a `--max-images=10` wybiera pierwsze 10 zdjec walidacyjnych. MobileNetV3-small, ResNet18 i EfficientNet-B0 ucza sie tylko odpowiedzi, czy natywny kafelek 640x640 moze zawierac izolator. Koncowe maski nadal robi obecny Mask R-CNN na natywnych kafelkach; bramka jedynie zmniejsza liczbe kafelkow przekazywanych do segmentacji.
+
+Wyniki sa w podfolderach nazw modeli, razem z `benchmark_summary.json` i `prediction_timing.json`. Porownaj `candidate_fraction`, czas oraz obrazy w `previews/`. Niski prog `--gate-threshold=0.15` jest celowo konserwatywny. Nie podnos go, dopoki nie sprawdzisz, ze bramka nie odrzuca prawdziwych izolatorow.
 
 ## 8. Regu?y higieny danych
 

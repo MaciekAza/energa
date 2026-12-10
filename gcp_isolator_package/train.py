@@ -282,7 +282,7 @@ def target_for_sample(sample, torch, pil_to_tensor):
             'labels': torch.tensor(sample['labels'], dtype=torch.int64), 'masks': target_masks}
 
 
-def evaluate(model, samples, names, torch, pil_to_tensor, confidence=0.5, mask_iou=0.5):
+def evaluate(model, samples, names, torch, pil_to_tensor, confidence=0.65, mask_iou=0.5):
     from PIL import Image
     totals = {label: Counter() for label in names}
     negative_fp_tiles = 0
@@ -291,6 +291,8 @@ def evaluate(model, samples, names, torch, pil_to_tensor, confidence=0.5, mask_i
     negative_sources_with_fp = set()
     positive_examples = []
     negative_examples = []
+    matrix_labels = [0] + sorted(names)
+    confusion = {str(row): {str(column): 0 for column in matrix_labels} for row in matrix_labels}
     model.eval()
     with torch.no_grad():
         for sample in samples:
@@ -308,7 +310,7 @@ def evaluate(model, samples, names, torch, pil_to_tensor, confidence=0.5, mask_i
             ranked = sorted(keep, key=lambda i: float(scores[i]), reverse=True)
             for pred_index in ranked:
                 label = int(labels[pred_index])
-                candidates = [i for i in range(len(gt_labels)) if i not in matched and int(gt_labels[i]) == label]
+                candidates = [i for i in range(len(gt_labels)) if i not in matched]
                 best_iou, best = 0.0, None
                 for gt_index in candidates:
                     pred = pred_masks[pred_index]
@@ -320,11 +322,22 @@ def evaluate(model, samples, names, torch, pil_to_tensor, confidence=0.5, mask_i
                         best_iou, best = iou, gt_index
                 if best is not None and best_iou >= mask_iou:
                     matched.add(best)
-                    totals[label]['tp'] += 1
-                elif label in totals:
-                    totals[label]['fp'] += 1
+                    true_label = int(gt_labels[best])
+                    confusion[str(true_label)][str(label)] += 1
+                    if true_label == label:
+                        totals[label]['tp'] += 1
+                    else:
+                        if true_label in totals:
+                            totals[true_label]['fn'] += 1
+                        if label in totals:
+                            totals[label]['fp'] += 1
+                else:
+                    confusion['0'][str(label)] += 1
+                    if label in totals:
+                        totals[label]['fp'] += 1
             for gt_index, label in enumerate(gt_labels.tolist()):
                 if gt_index not in matched and label in totals:
+                    confusion[str(label)]['0'] += 1
                     totals[label]['fn'] += 1
             if sample['source_id'].__class__ is str and str(sample['source_id']).startswith('negative:'):
                 negative_tile_count += 1
@@ -361,6 +374,9 @@ def evaluate(model, samples, names, torch, pil_to_tensor, confidence=0.5, mask_i
     return {'confidence_threshold': confidence, 'mask_iou_threshold': mask_iou,
             'overall': {'tp': tp, 'fp': fp, 'fn': fn, 'precision': precision, 'recall': recall, 'f1': f1},
             'per_class': per_class,
+            'confusion_matrix': {'labels': ['background'] + [names[label] for label in sorted(names)],
+                                 'counts': [[confusion[str(row)][str(column)] for column in matrix_labels]
+                                            for row in matrix_labels]},
             'verified_negative_tiles': negative_tile_count,
             'negative_tiles_with_false_positives': negative_fp_tiles,
             'negative_false_positive_tile_rate': negative_fp_tiles / negative_tile_count if negative_tile_count else 0.0,
@@ -402,6 +418,25 @@ def save_reports(out, history, metrics, examples, names):
     axes[1].set_title(f"False positive rate on verified negatives (n={metrics['verified_negative_images']})")
     fig.tight_layout()
     fig.savefig(out / 'validation_metrics.png', dpi=140)
+    plt.close(fig)
+
+    matrix = metrics['confusion_matrix']
+    matrix_values = matrix['counts']
+    fig, ax = plt.subplots(figsize=(8, 7))
+    image = ax.imshow(matrix_values, cmap='Blues')
+    fig.colorbar(image, ax=ax, fraction=0.046, pad=0.04, label='Liczba masek')
+    ax.set_xticks(range(len(matrix['labels'])), matrix['labels'], rotation=35, ha='right')
+    ax.set_yticks(range(len(matrix['labels'])), matrix['labels'])
+    ax.set_xlabel('Klasa przewidziana')
+    ax.set_ylabel('Klasa rzeczywista')
+    ax.set_title('Macierz pomyłek masek (IoU ≥ 0.5)')
+    limit = max(max(row) for row in matrix_values) if matrix_values else 0
+    for row_index, row in enumerate(matrix_values):
+        for column_index, value in enumerate(row):
+            ax.text(column_index, row_index, str(value), ha='center', va='center',
+                    color='white' if value > limit / 2 else 'black')
+    fig.tight_layout()
+    fig.savefig(out / 'confusion_matrix.png', dpi=160)
     plt.close(fig)
 
     if examples:
@@ -547,7 +582,8 @@ def main():
     out = path(a.out) if a.out else None
     result_names = ['model.pt', 'training_metrics.json', 'selected_images.json',
                     'split_manifest.json', 'validation_metrics.json',
-                    'training_losses.png', 'validation_metrics.png', 'validation_examples.png']
+                    'training_losses.png', 'validation_metrics.png',
+                    'confusion_matrix.png', 'validation_examples.png']
     if not a.check_only:
         out.mkdir(parents=True, exist_ok=True)
         for name in result_names:

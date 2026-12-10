@@ -6,6 +6,7 @@ RUN python -m pip install --no-cache-dir --index-url "$TORCH_INDEX" torch==2.9.1
 RUN python -m pip install --no-cache-dir matplotlib
 COPY train.py .
 COPY predict_validation.py .
+COPY gate_benchmark.py .
 COPY entrypoint.py .
 RUN python -c "import torch; from PIL import Image; from torchvision.ops import nms; from torchvision.models.detection import MaskRCNN_ResNet50_FPN_Weights; assert nms(torch.tensor([[0.,0.,1.,1.]]), torch.tensor([1.]), 0.5).tolist() == [0]; MaskRCNN_ResNet50_FPN_Weights.DEFAULT.get_state_dict(progress=True)" && python train.py --help
 ENTRYPOINT ["python", "-u", "/app/entrypoint.py"]

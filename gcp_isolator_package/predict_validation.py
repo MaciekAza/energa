@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import time
 from pathlib import Path, PurePosixPath
 
 from train import path, tile_starts
@@ -27,7 +28,7 @@ def load_model(checkpoint_path, torch):
 
 
 def draw_image(model, source, output, source_name, names, torch, pil_to_tensor,
-               score_threshold=0.5, nms_threshold=0.5):
+               score_threshold=0.65, nms_threshold=0.5, batch_size=4, tile_filter=None):
     from PIL import Image, ImageDraw, ImageFont, ImageOps
     from torchvision.ops import nms
 
@@ -38,20 +39,28 @@ def draw_image(model, source, output, source_name, names, torch, pil_to_tensor,
     candidates = []
     model.eval()
     with torch.no_grad():
-        for y in tile_starts(height, output['tile_size']):
-            for x in tile_starts(width, output['tile_size']):
+        tile_items = [(x, y) for y in tile_starts(height, output['tile_size'], output['overlap'])
+                      for x in tile_starts(width, output['tile_size'], output['overlap'])]
+        if tile_filter is not None:
+            tile_items = [item for item in tile_items if item in tile_filter]
+        for start in range(0, len(tile_items), batch_size):
+            batch_items = tile_items[start:start + batch_size]
+            tensors = []
+            for x, y in batch_items:
                 tile = Image.new('RGB', (output['tile_size'], output['tile_size']), (0, 0, 0))
                 tile.paste(image.crop((x, y, min(width, x + output['tile_size']), min(height, y + output['tile_size']))), (0, 0))
-                tensor = pil_to_tensor(tile).float() / 255.0
-                pred = model([tensor])[0]
+                tensors.append(pil_to_tensor(tile).float() / 255.0)
+            predictions = model(tensors)
+            for (x, y), pred in zip(batch_items, predictions):
                 for index, score in enumerate(pred['scores'].tolist()):
                     if score < score_threshold:
                         continue
                     label = int(pred['labels'][index])
                     box = pred['boxes'][index].tolist()
+                    mask = pred['masks'][index, 0].cpu() >= 0.5
                     candidates.append({'score': float(score), 'label': label,
                         'box': [box[0] + x, box[1] + y, box[2] + x, box[3] + y],
-                        'mask': pred['masks'][index, 0].cpu() >= 0.5, 'tile_x': x, 'tile_y': y})
+                        'mask': mask, 'tile_x': x, 'tile_y': y})
     kept = []
     for label in sorted(names):
         indexes = [i for i, item in enumerate(candidates) if item['label'] == label]
@@ -88,7 +97,7 @@ def draw_image(model, source, output, source_name, names, torch, pil_to_tensor,
         x1, y1, x2, y2 = [round(v * scale) for v in item['box']]
         color = colors[(item['label'] - 1) % len(colors)]
         label = f"{names[item['label']]} {item['score']:.2f}"
-        draw.rectangle((x1, y1, x2, y2), outline=color, width=3)
+        # The colored region is the predicted mask; use the box only to place text.
         draw.text((x1, max(0, y1 - 14)), label, fill='white', stroke_width=2, stroke_fill='black', font=font)
     target = output['directory'] / f'{Path(source_name).stem}_predictions.jpg'
     preview.save(target, quality=90)
@@ -105,10 +114,18 @@ def main():
     parser.add_argument('--images', required=True, help='Image root used by that training run')
     parser.add_argument('--split-manifest', required=True, help='split_manifest.json from that training run')
     parser.add_argument('--out', required=True, help='New GCS or local output folder')
-    parser.add_argument('--score-threshold', type=float, default=0.5)
+    parser.add_argument('--score-threshold', type=float, default=0.65)
     parser.add_argument('--nms-iou', type=float, default=0.5)
     parser.add_argument('--max-images', type=int, help='Optional cap for a quick preview')
+    parser.add_argument('--batch-size', type=int, default=4,
+                        help='Number of 640x640 tiles inferred together; lower to 1 if memory is insufficient')
+    parser.add_argument('--overlap', type=int, default=128,
+                        help='Tile overlap in pixels; 64 is faster, 128 matches training configuration')
     args = parser.parse_args()
+    if args.batch_size < 1:
+        parser.error('--batch-size must be positive')
+    if not 0 <= args.overlap < 640:
+        parser.error('--overlap must be between 0 and 639')
     import torch
     import torchvision
     from PIL import Image
@@ -127,17 +144,31 @@ def main():
     if any(directory.iterdir()):
         raise FileExistsError(f'Use a new empty --out folder: {directory}')
     model, cfg, names, orientation = load_model(path(args.model), torch)
-    output_cfg = {'directory': directory, 'tile_size': cfg['crop_size'], 'orientation': orientation}
+    output_cfg = {'directory': directory, 'tile_size': cfg['crop_size'],
+                  'overlap': args.overlap, 'orientation': orientation}
     all_records = []
+    timing = []
     for number, (relative_name, image_id) in enumerate(selected, 1):
         rel = PurePosixPath(str(relative_name).replace('\\', '/'))
         if rel.is_absolute() or '..' in rel.parts:
             raise ValueError(f'Invalid relative image path in split manifest: {relative_name}')
         source = path(args.images).joinpath(*rel.parts)
         print(f'PREDICT_IMAGE {number}/{len(selected)} image_id={image_id} file={relative_name}', flush=True)
-        all_records.extend(draw_image(model, source, output_cfg, str(relative_name), names,
-                                      torch, pil_to_tensor, args.score_threshold, args.nms_iou))
+        started = time.perf_counter()
+        image_records = draw_image(model, source, output_cfg, str(relative_name), names,
+                                   torch, pil_to_tensor, args.score_threshold, args.nms_iou,
+                                   args.batch_size)
+        all_records.extend(image_records)
+        seconds = time.perf_counter() - started
+        timing.append({'image_id': image_id, 'file_name': str(relative_name),
+                       'seconds': seconds, 'detections': len(image_records)})
+        print(f'PREDICT_IMAGE_DONE {number}/{len(selected)} file={relative_name} '
+              f'seconds={seconds:.2f} detections={timing[-1]["detections"]}', flush=True)
     (directory / 'predictions.json').write_text(json.dumps(all_records, indent=2), encoding='utf-8')
+    (directory / 'prediction_timing.json').write_text(
+        json.dumps({'images': timing, 'total_seconds': sum(row['seconds'] for row in timing),
+                    'average_seconds_per_image': sum(row['seconds'] for row in timing) / len(timing)},
+                   indent=2), encoding='utf-8')
     print(f'PREDICTIONS_SAVED images={len(selected)} detections={len(all_records)} out={args.out}', flush=True)
 
 

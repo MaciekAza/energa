@@ -1,0 +1,14 @@
+gate-benchmark
+--model=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-3ep-v1/model.pt
+--coco=gs://images_prj-d-fotodron-02-7f169c/I/annotations/coco_instance_segmentation.json
+--images=gs://images_prj-d-fotodron-02-7f169c/I/images/
+--split-manifest=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-3ep-v1/split_manifest.json
+--out=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-3ep-v1/gate-benchmark-10-v1/
+--models=mobilenet_v3_small,resnet18,efficientnet_b0
+--max-images=10
+--gate-epochs=1
+--gate-batch-size=32
+--mask-batch-size=4
+--overlap=128
+--gate-threshold=0.15
+--score-threshold=0.65

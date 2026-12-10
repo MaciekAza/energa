@@ -1,0 +1,10 @@
+--coco=gs://images_prj-d-fotodron-02-7f169c/I/annotations/coco_instance_segmentation.json
+--images=gs://images_prj-d-fotodron-02-7f169c/I/images/
+--out=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-retrain-ep3-v1/
+--verified-negative-files=UZUPELNIJ_puste_zdjecie_1.jpg,UZUPELNIJ_puste_zdjecie_2.jpg
+--epochs=3
+--orientation=exif
+--tile-size=640
+--min-mask-area=32
+--validation-fraction=0.2
+--seed=42
