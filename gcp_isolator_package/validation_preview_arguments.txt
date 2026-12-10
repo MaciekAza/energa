@@ -1,0 +1,6 @@
+predict-validation
+--model=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-ep3-v1/model.pt
+--coco=gs://images_prj-d-fotodron-02-7f169c/I/annotations/coco_instance_segmentation.json
+--images=gs://images_prj-d-fotodron-02-7f169c/I/images/
+--split-manifest=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-ep3-v1/split_manifest.json
+--out=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-ep3-v1/validation_previews/
