@@ -34,7 +34,7 @@ W logach `COCO_OK` pokazuje klasy w wybranych zdj?ciach; `CROP_DATA_OK` pokazuje
 2. Crop-centered trening r??ni si? rozk?adem po?o?enia obiektu od regularnej siatki inference; trzeba obejrze? kafelki i predykcje, a nast?pnie dopasowa? strategi?.
 3. Liczba crop?w mo?e by? bardzo du?a. Jeden obraz z setkami poligon?w tworzy setki krok?w na epok?; CPU job mo?e trwa? d?ugo i kosztowa?. Zacznij ma?o, sprawd? log `CROP_DATA_OK`, ustaw Maximum runtime i nowy prefiks wynik?w. Alert bud?etowy 100 USD opisany w instrukcji nie zatrzymuje automatycznie koszt?w.
 4. GCP job nie uruchomi si? bez dost?pu Vertex AI service account do odczytu bucketa danych i zapisu do prefiksu `--out`; Cloud Build service account musi czyta? ZIP i publikowa? do Artifact Registry. IAM administratora mo?e by? potrzebny.
-5. Wcze?niejszy plik `build-request.json` i obraz `maskrcnn-cpu1:tiles-v4` odnosz? si? do starego tile trenera. U?ywaj wy??cznie `build-request.json` z tego katalogu i obrazu `isolator-crops:valneg-v2`.
+5. Wcze?niejszy plik `build-request.json` i obraz `maskrcnn-cpu1:tiles-v4` odnosz? si? do starego tile trenera. U?ywaj wy??cznie `build-request.json` z tego katalogu i obrazu `isolator-crops:valvis-v1`.
 6. Nie potwierdzono publikacji zmian na zdalnym GitHubie. ZIP w tym katalogu jest artefaktem lokalnym.
 7. Sprawd? licencj? Torchvision i warunki u?ycia wag COCO przed wdro?eniem komercyjnym. Nie zak?adaj, ?e licencja kodu automatycznie rozstrzyga licencj? wag/danych.
 
@@ -58,14 +58,14 @@ W konsoli GCP wybierz projekt `prj-d-fotodron-02-7f169c` i otw?rz Cloud Storage 
 
 1. Otw?rz dokumentacj? metody Cloud Build `projects.locations.builds.create` (API Explorer; to nie jest pozycja w menu Batch).
 2. Wybierz **Try it!**; `parent`: `projects/prj-d-fotodron-02-7f169c/locations/europe-central2`; `projectId`: `prj-d-fotodron-02-7f169c`.
-3. Wklej `build-request.json` jako Request body. Sprawd? `source.storageSource.bucket/object`. Obraz musi mie? identyczny URI w `steps[0].args` po `-t` oraz w `images`: `europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:valneg-v2`.
+3. Wklej `build-request.json` jako Request body. Sprawd? `source.storageSource.bucket/object`. Obraz musi mie? identyczny URI w `steps[0].args` po `-t` oraz w `images`: `europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:valvis-v1`.
 4. OAuth 2.0, bez API key, **Execute**. HTTP 200 oznacza przyj?cie requestu, nie gotowy build. Wr?? do Cloud Build > History i czekaj na **SUCCESS**. Build testuje importy i pobiera wag? COCO.
 
 Je?li OAuth poka?e `immediate failed`, spr?buj ponownie, zezw?l na popupy/cookies; je?li po autoryzacji jest 403, potrzebujesz `cloudbuild.builds.create` (zwykle Cloud Build Editor) oraz odpowiednich uprawnie? service account do ZIP-a i Artifact Registry.
 
 ### 6.3 Training pipeline / custom training
 
-UI zmienia?a nazwy. Nie wybieraj **Google Cloud Batch > Jobs > Create batch job**. W konsoli wyszukaj **Training pipelines** w Agent Platform/Vertex AI. Kliknij Create; Dataset: **No managed dataset**, metoda: **Custom training (advanced)**; nast?pnie **Train new model** i wpisz nazw?. Wybierz **Custom container**, obraz `europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:valneg-v2`. Zostaw model output pusty, bo skrypt zapisuje do `--out`. Wy??cz hyperparameter tuning.
+UI zmienia?a nazwy. Nie wybieraj **Google Cloud Batch > Jobs > Create batch job**. W konsoli wyszukaj **Training pipelines** w Agent Platform/Vertex AI. Kliknij Create; Dataset: **No managed dataset**, metoda: **Custom training (advanced)**; nast?pnie **Train new model** i wpisz nazw?. Wybierz **Custom container**, obraz `europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:valvis-v1`. Zostaw model output pusty, bo skrypt zapisuje do `--out`. Wy??cz hyperparameter tuning.
 
 Compute: region `europe-central2`, nowy worker pool, `n1-standard-4`, bez GPU. Zacznij od kr?tkiego smoke testu; ustaw maximum runtime adekwatny do liczby adnotacji.
 
@@ -109,7 +109,7 @@ Przyklad argumentu dla zdjec spoza COCO: `--verified-negative-files=IMG_001.jpg,
 
 Artefakty nowego joba: `model.pt`, `training_metrics.json`, `selected_images.json`, `split_manifest.json`, `validation_metrics.json`, `training_losses.png`, `validation_metrics.png` oraz `validation_examples.png`. Metryki masek liczone sa przy IoU >= 0.5 i progu pewnosci 0.5. Uzyj nowego, pustego prefiksu, np. `gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-crops-validation-v1/`.
 
-Wybierz obraz `europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:valneg-v2` z aktualnego `build-request.json`. Przyklad argumentow joba:
+Wybierz obraz `europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:valvis-v1` z aktualnego `build-request.json`. Przyklad argumentow joba:
 
 ```text
 --coco=gs://images_prj-d-fotodron-02-7f169c/I/annotations/coco_instance_segmentation.json
@@ -122,6 +122,21 @@ Wybierz obraz `europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertes
 --validation-fraction=0.2
 --seed=42
 ```
+
+## 10. Podglad walidacji gotowym modelem
+
+Zbuduj obraz `valvis-v1` z powyzszego ZIP-a. Nastepnie uruchom osobny custom training job na tym samym obrazie. W polu arguments dodaj jako pierwsza wartosc `predict-validation`, a pod nia ponizsze argumenty:
+
+```text
+predict-validation
+--model=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-v1/model.pt
+--coco=gs://images_prj-d-fotodron-02-7f169c/I/annotations/coco_instance_segmentation.json
+--images=gs://images_prj-d-fotodron-02-7f169c/I/images/
+--split-manifest=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-v1/split_manifest.json
+--out=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-v1/validation_previews/
+```
+
+Zastap `isolator-final-v1` prefiksem z ukonczonego treningu. Job zapisze pomniejszone zdjecia walidacyjne z kolorowymi maskami, nazwami klas i wynikiem pewnosci oraz `predictions.json`. Nie wykonuje ponownego treningu.
 
 ## 8. Regu?y higieny danych
 

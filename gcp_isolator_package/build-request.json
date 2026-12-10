@@ -11,13 +11,13 @@
       "args": [
         "build",
         "-t",
-        "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:valneg-v2",
+        "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:valvis-v1",
         "."
       ]
     }
   ],
   "images": [
-    "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:valneg-v2"
+    "europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:valvis-v1"
   ],
   "options": {
     "logging": "CLOUD_LOGGING_ONLY"

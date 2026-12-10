@@ -1,3 +1,5 @@
 **
 !Dockerfile
 !train.py
+!predict_validation.py
+!entrypoint.py
