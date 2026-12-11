@@ -151,9 +151,14 @@ def main():
     category_labels = {cid: label for cid, (label, _) in cats.items()}
     category_names = {cid: name for cid, (_, name) in cats.items()}
     split = json.loads(path(args.split_manifest).read_text(encoding='utf-8'))
-    preview = [(row['file_name'], row['image_id']) for row in split['positive_validation']]
-    preview.extend((row['file_name'], row.get('image_id')) for row in split['verified_negative_validation'])
-    preview = preview[:args.max_images]
+    positive_preview = [(row['file_name'], row['image_id']) for row in split['positive_validation']]
+    negative_preview = [(row['file_name'], row.get('image_id'))
+                        for row in split['verified_negative_validation']]
+    negative_count = min(len(negative_preview), max(1, args.max_images // 5))
+    positive_count = min(len(positive_preview), args.max_images - negative_count)
+    preview = positive_preview[:positive_count] + negative_preview[:negative_count]
+    if len(preview) < args.max_images:
+        preview.extend(positive_preview[positive_count:args.max_images - len(preview) + positive_count])
     if not preview:
         raise ValueError('split-manifest has no validation images')
 

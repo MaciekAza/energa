@@ -1,0 +1,10 @@
+predict-validation
+--model=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-3ep-v1/model.pt
+--coco=gs://images_prj-d-fotodron-02-7f169c/I/annotations/coco_instance_segmentation.json
+--images=gs://images_prj-d-fotodron-02-7f169c/I/images/
+--split-manifest=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-3ep-v1/split_manifest.json
+--out=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-final-3ep-v1/validation_previews_10h/
+--max-images=75
+--batch-size=4
+--overlap=128
+--score-threshold=0.65

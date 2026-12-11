@@ -135,10 +135,22 @@ def main():
     coco = json.loads(path(args.coco).read_text(encoding='utf-8-sig'))
     image_rows = {row['id']: row['file_name'] for row in coco['images']}
     split = json.loads(path(args.split_manifest).read_text(encoding='utf-8'))
-    selected = [(row['file_name'], row['image_id']) for row in split['positive_validation']]
-    selected.extend((row['file_name'], row['image_id']) for row in split['verified_negative_validation'])
-    if args.max_images:
-        selected = selected[:args.max_images]
+    positive = [(row['file_name'], row['image_id']) for row in split['positive_validation']]
+    negative = [(row['file_name'], row.get('image_id')) for row in split['verified_negative_validation']]
+    if args.max_images and len(positive) + len(negative) > args.max_images:
+        negative_slots = min(len(negative), max(1, args.max_images // 10))
+        positive_slots = max(0, args.max_images - negative_slots)
+        if positive_slots and len(positive) > positive_slots:
+            if positive_slots == 1:
+                indexes = [len(positive) // 2]
+            else:
+                indexes = [round(i * (len(positive) - 1) / (positive_slots - 1))
+                           for i in range(positive_slots)]
+            positive = [positive[index] for index in indexes]
+        else:
+            positive = positive[:positive_slots]
+        negative = negative[:negative_slots]
+    selected = positive + negative
     directory = path(args.out)
     directory.mkdir(parents=True, exist_ok=True)
     if any(directory.iterdir()):
