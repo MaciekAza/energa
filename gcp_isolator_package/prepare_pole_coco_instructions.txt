@@ -1,0 +1,47 @@
+Przygotowanie zestawu COCO dla oznaczen GORA_SLUPA (Windows PowerShell)
+
+1. Na firmowym laptopie skopiuj z repozytorium plik prepare_pole_coco.py.
+   Nie musisz przenosic zdjec na domowy komputer.
+
+2. Uruchom PowerShell w folderze z tym skryptem i wpisz:
+
+python .\prepare_pole_coco.py --input "C:\Users\01006589\Desktop\Nowy folder" --output "C:\Users\01006589\Desktop\pole_coco_gcp"
+
+Jesli folder zrodlowy jest w innym miejscu, zmien wartosc --input.
+Folder podany w --output musi byc nowy albo pusty.
+
+3. Skrypt przejdzie po wszystkich podfolderach i utworzy:
+
+pole_coco_gcp\
+  images\                         oryginalne zdjecia bez zmiany rozdzielczosci
+  annotations\instances.json      COCO z klasa GORA_SLUPA i boxami
+  conversion_report.json          podsumowanie liczby zdjec i boxow
+
+Skrypt paruje JSON LabelMe ze zdjeciem o tej samej nazwie i uwzglednia
+prostokatne oznaczenia GORA_SLUPA. Domyslnie pomija puste JSON-y i pliki
+z innymi oznaczeniami, aby przypadkowo nie potraktowac niezweryfikowanego
+zdjecia jako negatywnego. Identyczne kopie zdjec scala.
+
+Jesli puste JSON-y oznaczaja zdjecia recznie sprawdzone i pewne, ze nie ma
+na nich obszaru GORA_SLUPA, mozna dolaczyc je jako negatywne, dodajac do
+polecenia opcje --include-empty-as-negative.
+
+4. Otworz conversion_report.json i sprawdz liczbe zdjec pozytywnych,
+negatywnych i boxow. Gdy skrypt zglosi bledy, popraw brakujace pary
+zdjecie/JSON albo nieprawidlowe prostokaty i uruchom go ponownie z nowym,
+pustym folderem wyjsciowym.
+
+5. Wyslij caly folder przez konsole GCP w przegladarce:
+   a) Otworz Cloud Storage > Buckets i wybierz bucket
+      images_prj-d-fotodron-02-7f169c.
+   b) Wejdz do folderu I/slop_zdiecia.
+   c) Kliknij Upload > Upload folder i wybierz lokalny folder
+      C:\Users\01006589\Desktop\pole_coco_gcp.
+   d) Poczekaj na zakonczenie przesylania. Nie wybieraj pojedynczych zdjec.
+
+Google Cloud Console przesle folder razem z podfolderami images i annotations.
+Po uploadzie plik COCO bedzie pod:
+gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/pole_coco_gcp/annotations/instances.json
+
+Uwaga: jest to zestaw detekcyjny z bboxami. Nie zawiera masek izolatorow
+ani masek glowic slupow.
