@@ -8,14 +8,16 @@ A. Przygotowanie obrazu kontenera
    bucket: images_code_prj-d-fotodron-02-7f169c
    object: pole_detector_gcp_v1.zip
 3. Uruchom Cloud Build z konfiguracja build-request.json. Nowy obraz ma tag:
-   europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:pole-v1
+   europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:pole-v2
 
 B. Custom training job
 
-1. W Vertex AI utworz nowy custom training job z obrazem z powyzszym tagiem.
+1. W Vertex AI utworz nowy custom training job z obrazem z powyzszym tagiem
+   pole-v2. Nie uzywaj poprzedniego obrazu pole-v1.
 2. W polu Arguments wklej wiersze z pole_detector_arguments.txt, kazdy jako
    osobny argument. Pierwszy argument to train-pole.
-3. Uruchom job. Walidacja sprawdza cale zdjecia ze zbioru walidacyjnego.
+   Pierwszy przebieg ma 10 epok; skrypt zapisuje najlepszy checkpoint wedlug
+   recall z walidacji. Walidacja sprawdza cale zdjecia ze zbioru walidacyjnego.
 
 C. Wyniki
 

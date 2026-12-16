@@ -106,21 +106,24 @@ def to_tensor(image, torch, pil_to_tensor):
 def make_model(torchvision, min_size, max_size):
     from torchvision.models.detection import FasterRCNN_ResNet50_FPN_Weights, fasterrcnn_resnet50_fpn
     from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
-    from torchvision.models.detection.rpn import AnchorGenerator
+    from torchvision.models.detection.rpn import AnchorGenerator, RPNHead
 
     # GORA_SLUPA boxes can be very wide and shallow, unlike default COCO anchors.
     anchors = AnchorGenerator(
         sizes=((32, 64, 128, 256, 512),) * 5,
         aspect_ratios=((0.1, 0.2, 0.5, 1.0, 2.0),) * 5,
     )
+    # First load the COCO checkpoint with its original 3-anchor RPN head.
+    # Then install our 5-anchor proposal generator and a matching fresh RPN head.
     model = fasterrcnn_resnet50_fpn(
         weights=FasterRCNN_ResNet50_FPN_Weights.DEFAULT,
         min_size=min_size,
         max_size=max_size,
-        rpn_anchor_generator=anchors,
         box_detections_per_img=300,
         box_score_thresh=0.001,
     )
+    model.rpn.anchor_generator = anchors
+    model.rpn.head = RPNHead(model.backbone.out_channels, anchors.num_anchors_per_location()[0])
     in_features = model.roi_heads.box_predictor.cls_score.in_features
     model.roi_heads.box_predictor = FastRCNNPredictor(in_features, 2)
     return model
@@ -333,7 +336,7 @@ def main():
     parser.add_argument('--coco', required=True, help='COCO bbox JSON')
     parser.add_argument('--images', required=True, help='Dataset root; COCO file_name paths are relative to it')
     parser.add_argument('--out', required=True, help='New output directory/prefix')
-    parser.add_argument('--epochs', type=int, default=20)
+    parser.add_argument('--epochs', type=int, default=10)
     parser.add_argument('--threads', type=int, default=4)
     parser.add_argument('--validation-fraction', type=float, default=0.2)
     parser.add_argument('--score-threshold', type=float, default=0.05,
@@ -469,6 +472,7 @@ def main():
                             'total_images': len(images), 'total_boxes': sum(len(r['boxes']) for r in images.values()),
                             'architecture': checkpoint['architecture'], 'initial_weights': 'COCO pretrained',
                             'internal_resize': {'min_size': args.min_size, 'max_size': args.max_size},
+                            'cpu_threads_per_machine': args.threads,
                             'seed': args.seed, 'steps': history}
         (local / 'training_metrics.json').write_text(json.dumps(training_metrics, indent=2, allow_nan=False), encoding='utf-8')
         save_reports(local, history, threshold_metrics, selected_threshold, best_validation_results,
