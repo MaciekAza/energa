@@ -1,0 +1,12 @@
+train-pole
+--coco=gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/pole_coco_gcp/annotations/instances.json
+--images=gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/pole_coco_gcp/
+--out=gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/runs/pole-head-detector-v1/
+--epochs=20
+--threads=4
+--validation-fraction=0.2
+--score-threshold=0.05
+--iou-threshold=0.5
+--min-size=1536
+--max-size=2048
+--seed=42

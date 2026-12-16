@@ -1,0 +1,44 @@
+Trening lokalizatora glowic slupow na GCP (Cloud Console)
+
+A. Przygotowanie obrazu kontenera
+
+1. Uzyj pliku pole_detector_gcp_v1.zip z tego repozytorium. Zawiera Dockerfile,
+   nowy train_pole_detector.py oraz pliki wymagane przez Dockerfile.
+2. Wyslij ZIP do bucketa zrodlowego Cloud Build:
+   bucket: images_code_prj-d-fotodron-02-7f169c
+   object: pole_detector_gcp_v1.zip
+3. Uruchom Cloud Build z konfiguracja build-request.json. Nowy obraz ma tag:
+   europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:pole-v1
+
+B. Custom training job
+
+1. W Vertex AI utworz nowy custom training job z obrazem z powyzszym tagiem.
+2. W polu Arguments wklej wiersze z pole_detector_arguments.txt, kazdy jako
+   osobny argument. Pierwszy argument to train-pole.
+3. Uruchom job. Walidacja sprawdza cale zdjecia ze zbioru walidacyjnego.
+
+C. Wyniki
+
+Wszystkie wyniki pojawia sie pod:
+gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/runs/pole-head-detector-v1/
+
+Najwazniejsze pliki:
+  model.pt                      najlepszy checkpoint wedlug recall na walidacji
+  validation_examples/          pelne zdjecia walidacyjne z boxami GT i predykcji
+  confusion_matrix.png          TP, FP i FN dla confidence 0.05, IoU 0.5
+  validation_thresholds.png     precision/recall/F1 dla kilku progow confidence
+  validation_by_epoch.png       metryki walidacyjne po kazdej epoce
+  training_losses.png           wykres strat treningowych
+  validation_metrics.json       wyniki, per-image i prog dajacy 0 FN na walidacji,
+                                jezeli taki prog zostal znaleziony
+  split_manifest.json           lista zdjec treningowych i walidacyjnych
+
+Model wybierany jest najpierw wedlug recall przy confidence 0.05, potem wedlug
+liczby FP. Prog 0.05 jest celowo niski, aby ograniczac pominięcia. To moze
+zwiekszyc liczbe falszywych alarmow. Zerowe FN na walidacji nie gwarantuje
+zerowych FN na nowych zdjeciach. Zdjecia w COCO musza miec oznaczone wszystkie
+glowice slupow nalezace do tej klasy; brakujace boxy bylyby dla treningu
+przykladem tla. Pliki zrodlowe pozostaja w oryginalnym rozmiarze, a model
+uzywa jednakowego wewnetrznego skalowania min_size=1536, max_size=2048 podczas
+treningu i walidacji. Anchory zawieraja tez szerokie ksztalty odpowiednie dla
+plaskich boxow glowic.

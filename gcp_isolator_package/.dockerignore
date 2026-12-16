@@ -3,4 +3,5 @@
 !train.py
 !predict_validation.py
 !gate_benchmark.py
+!train_pole_detector.py
 !entrypoint.py
