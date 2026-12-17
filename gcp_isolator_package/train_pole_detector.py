@@ -152,8 +152,10 @@ def iou_xyxy(a, b):
 
 def score_image(prediction, image_row, score_threshold, iou_threshold):
     candidates = []
-    boxes = prediction['boxes'].tolist()
-    scores = prediction['scores'].tolist()
+    raw_boxes = prediction['boxes']
+    raw_scores = prediction['scores']
+    boxes = raw_boxes.tolist() if hasattr(raw_boxes, 'tolist') else raw_boxes
+    scores = raw_scores.tolist() if hasattr(raw_scores, 'tolist') else raw_scores
     for box, score in zip(boxes, scores):
         if score >= score_threshold:
             candidates.append({'box': [float(v) for v in box], 'score': float(score)})
