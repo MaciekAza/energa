@@ -538,6 +538,8 @@ def main():
     p.add_argument('--out')
     p.add_argument('--verified-negative-ids', help='Comma-separated COCO image IDs manually checked to contain no insulators')
     p.add_argument('--verified-negative-files', help='Comma-separated paths relative to --images, manually checked to contain no insulators')
+    p.add_argument('--allow-no-verified-negatives', action='store_true',
+                   help='Train from fully annotated positive COCO images when no verified empty photos are available')
     p.add_argument('--limit', type=int, help='Optional cap on annotated source images; default uses all eligible images')
     p.add_argument('--epochs', type=int, default=10)
     p.add_argument('--threads', type=int, default=4)
@@ -560,7 +562,7 @@ def main():
         p.error('min-mask-area must be positive')
     if not a.coco_only and not a.images:
         p.error('--images is required')
-    if not a.coco_only and not (a.verified_negative_ids or a.verified_negative_files):
+    if not a.coco_only and not a.allow_no_verified_negatives and not (a.verified_negative_ids or a.verified_negative_files):
         p.error('Provide --verified-negative-ids or --verified-negative-files; unlabeled images are not assumed negative')
     if a.verified_negative_ids and a.verified_negative_files:
         p.error('Use only one of --verified-negative-ids or --verified-negative-files')
@@ -663,7 +665,7 @@ def main():
             neg_val_samples.extend(prepare_negative_tiles(
                 root.joinpath(*rel_name.parts), image_id, rel_name, neg_val_dir,
                 tile_size=a.tile_size, orientation=a.orientation))
-        if not neg_val_samples:
+        if not neg_val_samples and not a.allow_no_verified_negatives:
             raise ValueError('No validation tiles were generated from verified negative images')
         negative_budget = len(train_positive) // 3
         rng = random.Random(a.seed)

@@ -8,6 +8,7 @@ COPY train.py .
 COPY predict_validation.py .
 COPY gate_benchmark.py .
 COPY train_pole_detector.py .
+COPY predict_pole_validation.py .
 COPY entrypoint.py .
-RUN python -c "import torch; from PIL import Image; from torchvision.ops import nms; from torchvision.models.detection import MaskRCNN_ResNet50_FPN_Weights; assert nms(torch.tensor([[0.,0.,1.,1.]]), torch.tensor([1.]), 0.5).tolist() == [0]; MaskRCNN_ResNet50_FPN_Weights.DEFAULT.get_state_dict(progress=True)" && python train.py --help && python train_pole_detector.py --help
+RUN python -c "import torch; from PIL import Image; from torchvision.ops import nms; from torchvision.models.detection import MaskRCNN_ResNet50_FPN_Weights; assert nms(torch.tensor([[0.,0.,1.,1.]]), torch.tensor([1.]), 0.5).tolist() == [0]; MaskRCNN_ResNet50_FPN_Weights.DEFAULT.get_state_dict(progress=True)" && python train.py --help && python train_pole_detector.py --help && python predict_pole_validation.py --help
 ENTRYPOINT ["python", "-u", "/app/entrypoint.py"]

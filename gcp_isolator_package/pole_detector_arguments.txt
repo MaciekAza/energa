@@ -1,7 +1,7 @@
 train-pole
 --coco=gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/pole_coco_gcp/annotations/instances.json
 --images=gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/pole_coco_gcp/
---out=gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/runs/pole-head-detector-v2/
+--out=gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/runs/pole-head-detector-retrain-v1/
 --epochs=3
 --threads=4
 --validation-fraction=0.2

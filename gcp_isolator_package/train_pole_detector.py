@@ -25,7 +25,7 @@ def path(value):
     return Path(value)
 
 
-def load_coco(coco_file, images_root):
+def load_coco(coco_file, images_root, image_id_offset=0):
     data = json.loads(coco_file.read_text(encoding='utf-8-sig'))
     categories = {int(row['id']): row['name'] for row in data.get('categories', [])}
     target_categories = [cid for cid, name in categories.items() if name == 'GORA_SLUPA']
@@ -34,7 +34,7 @@ def load_coco(coco_file, images_root):
     target_category = target_categories[0]
     images = {}
     for row in data.get('images', []):
-        image_id = int(row['id'])
+        image_id = int(row['id']) + image_id_offset
         rel = PurePosixPath(row['file_name'].replace('\\', '/'))
         if not rel.parts or rel.is_absolute() or '..' in rel.parts or ':' in str(rel):
             raise ValueError(f'COCO file_name must be relative: {rel}')
@@ -46,8 +46,8 @@ def load_coco(coco_file, images_root):
             raise FileNotFoundError(f'Missing image for COCO ID {image_id}: {filename}')
         images[image_id] = {'id': image_id, 'file_name': str(rel), 'path': filename,
                             'width': width, 'height': height, 'boxes': []}
-    if len(images) < 2:
-        raise ValueError('At least two images are needed for train/validation split')
+    if not images:
+        raise ValueError(f'No images found in COCO file: {coco_file}')
 
     annotation_ids = set()
     for ann in data.get('annotations', []):
@@ -57,7 +57,7 @@ def load_coco(coco_file, images_root):
         annotation_ids.add(ann_id)
         if int(ann['category_id']) != target_category:
             continue
-        image_id = int(ann['image_id'])
+        image_id = int(ann['image_id']) + image_id_offset
         if image_id not in images:
             raise ValueError(f'Annotation {ann_id} references missing image {image_id}')
         bbox = ann.get('bbox')
@@ -72,8 +72,8 @@ def load_coco(coco_file, images_root):
         images[image_id]['boxes'].append([max(0.0, x), max(0.0, y),
                                           min(float(image['width']), x + width),
                                           min(float(image['height']), y + height)])
-    if sum(bool(row['boxes']) for row in images.values()) < 2:
-        raise ValueError('At least two annotated GORA_SLUPA images are needed')
+    if not any(row['boxes'] for row in images.values()):
+        raise ValueError(f'No GORA_SLUPA boxes found in COCO file: {coco_file}')
     return images
 
 
@@ -150,7 +150,15 @@ def iou_xyxy(a, b):
     return inter / max(1e-12, area_a + area_b - inter)
 
 
-def score_image(prediction, image_row, score_threshold, iou_threshold):
+def nms_boxes(candidates, nms_threshold):
+    kept = []
+    for candidate in sorted(candidates, key=lambda item: item['score'], reverse=True):
+        if all(iou_xyxy(candidate['box'], previous['box']) <= nms_threshold for previous in kept):
+            kept.append(candidate)
+    return kept
+
+
+def score_image(prediction, image_row, score_threshold, iou_threshold, nms_threshold=0.35):
     candidates = []
     raw_boxes = prediction['boxes']
     raw_scores = prediction['scores']
@@ -159,7 +167,7 @@ def score_image(prediction, image_row, score_threshold, iou_threshold):
     for box, score in zip(boxes, scores):
         if score >= score_threshold:
             candidates.append({'box': [float(v) for v in box], 'score': float(score)})
-    candidates.sort(key=lambda item: item['score'], reverse=True)
+    candidates = nms_boxes(candidates, nms_threshold)
     ground_truth = image_row['boxes']
     matched = set()
     for pred in candidates:
@@ -180,9 +188,9 @@ def score_image(prediction, image_row, score_threshold, iou_threshold):
             'ground_truth_count': len(ground_truth)}
 
 
-def evaluate(model, image_ids, images, torch, pil_to_tensor, threshold, iou_threshold):
+def evaluate(model, image_ids, images, torch, pil_to_tensor, threshold, iou_threshold, nms_threshold=0.35):
     raw = evaluate_raw(model, image_ids, images, torch, pil_to_tensor)
-    return {image_id: score_image(prediction, images[image_id], threshold, iou_threshold)
+    return {image_id: score_image(prediction, images[image_id], threshold, iou_threshold, nms_threshold)
             for image_id, prediction in raw.items()}
 
 
@@ -237,7 +245,7 @@ def save_validation_images(results, images, folder):
             label = f"GORA_SLUPA {pred['score']:.2f}"
             draw.text((box[0], max(0, box[1] - 18)), label, fill=color,
                       stroke_width=2, stroke_fill=(0, 0, 0), font=font)
-        output = folder / f"{Path(row['file_name']).stem}_validation.jpg"
+        output = folder / f"{Path(row['file_name']).stem}_id{image_id}_validation.jpg"
         canvas.save(output, quality=94, subsampling=0)
         canvas.close()
 
@@ -344,6 +352,9 @@ def main():
     parser.add_argument('--score-threshold', type=float, default=0.05,
                         help='Low inference threshold to favor recall over precision')
     parser.add_argument('--iou-threshold', type=float, default=0.5)
+    parser.add_argument('--nms-iou', type=float, default=0.35)
+    parser.add_argument('--coco-extra', help='Optional COCO JSON for a new annotation batch')
+    parser.add_argument('--images-extra', help='Image root for --coco-extra')
     parser.add_argument('--min-size', type=int, default=1536)
     parser.add_argument('--max-size', type=int, default=2048)
     parser.add_argument('--seed', type=int, default=42)
@@ -352,8 +363,10 @@ def main():
         parser.error('--epochs and --threads must be positive')
     if not 0.05 <= args.validation_fraction <= 0.5:
         parser.error('--validation-fraction must be between 0.05 and 0.5')
-    if not 0 < args.score_threshold < 1 or not 0 < args.iou_threshold <= 1:
+    if not 0 < args.score_threshold < 1 or not 0 < args.iou_threshold <= 1 or not 0 < args.nms_iou < 1:
         parser.error('thresholds must be between 0 and 1')
+    if bool(args.coco_extra) != bool(args.images_extra):
+        parser.error('--coco-extra and --images-extra must be provided together')
     if args.min_size < 320 or args.max_size < args.min_size:
         parser.error('invalid --min-size/--max-size')
 
@@ -362,6 +375,11 @@ def main():
     images_root = path(args.images)
     output = path(args.out)
     images = load_coco(coco_file, images_root)
+    if args.coco_extra:
+        offset = max(images) + 1
+        images.update(load_coco(path(args.coco_extra), path(args.images_extra), offset))
+    if sum(bool(row['boxes']) for row in images.values()) < 2:
+        raise ValueError('Combined datasets need at least two annotated GORA_SLUPA images')
     image_ids = sorted(images)
     train_ids, val_ids = split_ids(images, args.validation_fraction, args.seed)
     print(f'DATA_OK images={len(images)} train={len(train_ids)} validation={len(val_ids)} '
@@ -420,7 +438,7 @@ def main():
 
         print(f'VALIDATION_STARTED epoch={epoch}', flush=True)
         val_results = evaluate(model, val_ids, images, torch, pil_to_tensor,
-                               args.score_threshold, args.iou_threshold)
+                               args.score_threshold, args.iou_threshold, args.nms_iou)
         summary = summarize(val_results, val_ids)
         epoch_validation_history.append({'epoch': epoch, **summary})
         # Choose checkpoints by recall first, then fewer false positives, then F1.
@@ -450,7 +468,8 @@ def main():
     threshold_metrics = []
     results_by_threshold = {}
     for threshold in thresholds:
-        rows = {image_id: score_image(prediction, images[image_id], threshold, args.iou_threshold)
+        rows = {image_id: score_image(prediction, images[image_id], threshold,
+                                      args.iou_threshold, args.nms_iou)
                 for image_id, prediction in raw_validation.items()}
         metric = summarize(rows, val_ids)
         threshold_metrics.append({'score_threshold': threshold, **metric})
@@ -458,7 +477,7 @@ def main():
     best_validation_results = results_by_threshold.get(args.score_threshold)
     if best_validation_results is None:
         best_validation_results = {image_id: score_image(prediction, images[image_id],
-                                    args.score_threshold, args.iou_threshold)
+                                    args.score_threshold, args.iou_threshold, args.nms_iou)
                                    for image_id, prediction in raw_validation.items()}
 
     zero_fn_thresholds = [row['score_threshold'] for row in threshold_metrics if row['fn'] == 0]
@@ -470,6 +489,7 @@ def main():
         local = Path(temporary)
         torch.save(checkpoint, local / 'model.pt')
         training_metrics = {'epochs_requested': args.epochs, 'best_epoch_by_recall': best_epoch,
+                            'dataset_sources': [args.coco] + ([args.coco_extra] if args.coco_extra else []),
                             'train_images': len(train_ids), 'validation_images': len(val_ids),
                             'total_images': len(images), 'total_boxes': sum(len(r['boxes']) for r in images.values()),
                             'architecture': checkpoint['architecture'], 'initial_weights': 'COCO pretrained',

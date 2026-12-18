@@ -1,0 +1,11 @@
+predict-pole-validation
+--model=gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/runs/pole-head-detector-v2/model.pt
+--coco=gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/pole_coco_gcp/annotations/instances.json
+--images=gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/pole_coco_gcp/
+--split-manifest=gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/runs/pole-head-detector-v2/split_manifest.json
+--out=gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/runs/pole-head-detector-v2/validation_nms_iou035/
+--score-threshold=0.05
+--nms-iou=0.35
+--match-iou=0.5
+--thresholds=0.01,0.025,0.05,0.075,0.1,0.15,0.2,0.3,0.5
+--threads=4

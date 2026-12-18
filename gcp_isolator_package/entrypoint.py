@@ -12,6 +12,9 @@ elif len(sys.argv) > 1 and sys.argv[1] == 'gate-benchmark':
 elif len(sys.argv) > 1 and sys.argv[1] == 'train-pole':
     sys.argv = ['/app/train_pole_detector.py', *sys.argv[2:]]
     runpy.run_path('/app/train_pole_detector.py', run_name='__main__')
+elif len(sys.argv) > 1 and sys.argv[1] == 'predict-pole-validation':
+    sys.argv = ['/app/predict_pole_validation.py', *sys.argv[2:]]
+    runpy.run_path('/app/predict_pole_validation.py', run_name='__main__')
 else:
     sys.argv[0] = '/app/train.py'
     runpy.run_path('/app/train.py', run_name='__main__')

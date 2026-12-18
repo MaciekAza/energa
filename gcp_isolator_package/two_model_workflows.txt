@@ -1,0 +1,44 @@
+Sa dwa niezalezne joby i dwa osobne modele.
+
+OBRAZ DO OBU JOBOW
+
+1. Wgraj isolator_crops_two_tasks_v1.zip do bucketa
+   images_code_prj-d-fotodron-02-7f169c pod ta nazwa obiektu.
+2. Uruchom Cloud Build z build-request.json.
+3. W obu jobach Vertex AI wybieraj obraz
+   europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:dual-v1
+
+JOB 1 — NOWY MODEL IZOLATOROW
+
+Ten job uzywa annotationsv2/imagesv2 i uruchamia zwykly trening Mask R-CNN.
+W polu Arguments wklej osobno wiersze z isolator_v2_training_arguments.txt.
+Nie dodawaj argumentu trybu na poczatku. Kontener domyslnie uruchamia train.py.
+Model zapisze sie pod I/runs/isolator-v2-ep3-v1/. W argumentach nie ma limitu
+zdjec. Uczenie obejmie wszystkie oznaczone obrazy w COCO.
+
+Oczekiwany COCO to
+gs://images_prj-d-fotodron-02-7f169c/I/annotationsv2/coco_instance_segmentation.json
+a root zdjec to gs://images_prj-d-fotodron-02-7f169c/I/imagesv2/. COCO powinien
+zawierac maski poligonowe wszystkich klas izolatorow, a file_name powinien
+wskazywac pliki wzgledem imagesv2/, na przyklad images/nazwa.jpg.
+Flaga --allow-no-verified-negatives oznacza, ze trening nie wymaga pustych
+zdjec. Nieoznaczone zdjecia nie sa automatycznie dolaczane jako negatywne.
+
+Job zapisze model.pt, metryki, wykresy, macierz pomylek i przyklady walidacji.
+
+JOB 2 — ISTNIEJACY MODEL SLUPOW
+
+Ten job nie trenuje modelu. Laduje zapisany checkpoint
+slop_zdiecia/runs/pole-head-detector-v2/model.pt, wykonuje predykcje na jego
+zapisanych zdjeciach walidacyjnych i stosuje NMS IoU 0.35, aby ograniczyc
+powtarzajace sie boxy. Wklej osobno wiersze z
+pole_validation_nms_arguments.txt.
+Tutaj pierwszy argument musi byc predict-pole-validation.
+
+Wyniki trafią do
+slop_zdiecia/runs/pole-head-detector-v2/validation_nms_iou035/.
+Znajdziesz tam pelne zdjecia z boxami, nowa macierz pomylek i wykres progow.
+Wagi starego detektora pozostana bez zmian. Ten przebieg sprawdza poprawke
+postprocessingu bez kosztu kolejnego treningu.
+
+Jesli checkpoint slupow ma inna nazwe lub folder, zmien argument --model.
