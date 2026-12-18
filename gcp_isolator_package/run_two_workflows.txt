@@ -43,7 +43,7 @@ Znajdziesz tam m.in. model.pt, metryki, confusion_matrix.png, wykresy i validati
 C. JOB 2 — ISTNIEJACY MODEL SLUPOW PO NMS
 To nie jest ponowny trening. Job laduje zapisany model slupow, stosuje dodatkowe NMS i ocenia zapisany split walidacyjny. Wagi modelu sie nie zmieniaja.
 
-Przed startem sprawdz, czy istnieja obiekty wskazane w pole_validation_nms_arguments.txt: model.pt oraz split_manifest.json w runs/pole-head-detector-v2/, a COCO w slop_zdiecia/pole_coco_gcp/annotations/instances.json. Jesli checkpoint albo manifest jest w innym folderze, popraw --model lub --split-manifest. Dane musza dotyczyc slupow GORA_SLUPA. Nie uzywaj annotationsv2/imagesv2.
+Przed startem sprawdz, czy istnieja obiekty wskazane w pole_validation_nms_arguments.txt: model.pt oraz split_manifest.json w runs/pole_head_detector-v2/, a COCO w slop_zdiecia/pole_coco_gcp/annotations/instances.json. Jesli checkpoint albo manifest jest w innym folderze, popraw --model lub --split-manifest. Dane musza dotyczyc slupow GORA_SLUPA. Nie uzywaj annotationsv2/imagesv2.
 
 1. W Vertex AI wybierz Training > Train new model i Custom training (advanced).
 2. Wybierz Custom container i ten sam obraz dual-v1.
@@ -53,14 +53,17 @@ Przed startem sprawdz, czy istnieja obiekty wskazane w pole_validation_nms_argum
 6. W logach szukaj PREDICTION_STARTED, kolejnych PREDICTION_OK i koncowego VALIDATION_NMS_OK.
 
 Wyniki:
-gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/runs/pole-head-detector-v2/validation_nms_iou035/
+gs://images_prj-d-fotodron-02-7f169c/I/slop_zdiecia/runs/pole_head_detector-v2/validation_nms_iou035_score070_match030/
 Obejrzyj validation_examples/ z pelnymi zdjeciami, confusion_matrix_nms.png, validation_thresholds_nms.png i validation_metrics_nms.json. NMS moze ograniczyc bliskie duplikaty, ale ten job sam nie aktualizuje wag modelu.
 
 WAZNE
 - annotationsv2/imagesv2 jest tylko dla nowego modelu izolatorow.
-- pole_coco_gcp i model pole-head-detector-v2 sa tylko dla oceny modelu slupow.
+- pole_coco_gcp i model pole_head_detector-v2 sa tylko dla oceny modelu slupow.
 - Kazdy job zapisuje wyniki pod osobnym prefiksem.
 - Konto uslugi Vertex AI musi miec dostep do odczytu danych i zapisu wynikow w bucketcie images_prj-d-fotodron-02-7f169c.
 - pole_detector_arguments.txt dotyczy osobnego treningu slupow i nie jest potrzebny do tych dwoch jobow.
+
+
+
 
 
