@@ -23,7 +23,7 @@ europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crop
 Jesli build konczy sie 403, potrzebne sa uprawnienia do uruchomienia Cloud Build, odczytu ZIP-a i zapisu do Artifact Registry. Nie uruchamiaj Vertex AI przed statusem SUCCESS.
 
 B. JOB 1 — NOWY TRENING IZOLATOROW
-Najpierw w Cloud Storage otworz I/annotationsv2/ i sprawdz dokladna nazwe pliku COCO. Plik argumentow zaklada coco_instance_segmentation.json. Jesli JSON ma inna nazwe, popraw wartosc --coco w isolator_v2_training_arguments.txt. Sprawdz, czy obrazy sa w I/imagesv2/images/ oraz czy file_name w COCO jest wzgledny wobec imagesv2/, np. images/nazwa.jpg. Uruchom trening dopiero, gdy sciezki pasuja.
+Najpierw w Cloud Storage otworz I/annotationsv2/ i sprawdz dokladna nazwe pliku COCO. Plik argumentow zaklada coco_instance_segmentation.json. Jesli JSON ma inna nazwe, popraw wartosc --coco w isolator_v2_training_arguments.txt. Log pokazuje file_name bez prefiksu images/. Dlatego --images ma wskazywac I/imagesv2/images/. Jesli nazwy w COCO beda inne, sciezka --images musi odpowiadac temu, jak file_name jest zapisane wzgledem katalogu zdjec. Uruchom trening dopiero, gdy sciezki pasuja.
 
 1. W Vertex AI otworz Training i kliknij Train new model.
 2. Wybierz No managed dataset, a jako metode Custom training (advanced).
@@ -37,7 +37,7 @@ Najpierw w Cloud Storage otworz I/annotationsv2/ i sprawdz dokladna nazwe pliku 
 Job bierze wszystkie zdjecia z adnotacjami w COCO, bez limitu, i trenuje 3 epoki. Nieoznaczone zdjecia nie sa negatywami, bo nie zostaly recznie zweryfikowane.
 
 Wyniki:
-gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-v2-ep3-v1/
+gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-v2-ep3-v2/
 Znajdziesz tam m.in. model.pt, metryki, confusion_matrix.png, wykresy i validation_examples.png.
 
 C. JOB 2 — ISTNIEJACY MODEL SLUPOW PO NMS
@@ -62,3 +62,5 @@ WAZNE
 - Kazdy job zapisuje wyniki pod osobnym prefiksem.
 - Konto uslugi Vertex AI musi miec dostep do odczytu danych i zapisu wynikow w bucketcie images_prj-d-fotodron-02-7f169c.
 - pole_detector_arguments.txt dotyczy osobnego treningu slupow i nie jest potrzebny do tych dwoch jobow.
+
+

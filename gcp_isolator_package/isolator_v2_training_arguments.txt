@@ -1,6 +1,6 @@
 --coco=gs://images_prj-d-fotodron-02-7f169c/I/annotationsv2/coco_instance_segmentation.json
---images=gs://images_prj-d-fotodron-02-7f169c/I/imagesv2/
---out=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-v2-ep3-v1/
+--images=gs://images_prj-d-fotodron-02-7f169c/I/imagesv2/images/
+--out=gs://images_prj-d-fotodron-02-7f169c/I/runs/isolator-v2-ep3-v2/
 --epochs=3
 --orientation=exif
 --tile-size=640
@@ -8,3 +8,5 @@
 --validation-fraction=0.2
 --seed=42
 --allow-no-verified-negatives
+
+
