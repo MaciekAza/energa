@@ -3,7 +3,6 @@ import argparse
 import json
 import math
 import re
-import shutil
 import time
 from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
@@ -233,12 +232,12 @@ def merge_masks(a, b):
 
 
 def deduplicate_tile_predictions(candidates):
-    """Merge same-class mask duplicates from overlapping tiles of the same pole crop."""
+    """Merge same-class duplicates when separate tiles or pole crops see one mask."""
     kept=[]; merged_count=0
     for candidate in sorted(candidates,key=lambda item:item['score'],reverse=True):
         duplicate=None
         for existing in kept:
-            if existing['label']!=candidate['label'] or existing['pole_index']!=candidate['pole_index']:
+            if existing['label']!=candidate['label']:
                 continue
             if set(existing['tile_sources']).intersection(candidate['tile_sources']):
                 continue
@@ -290,19 +289,28 @@ def tile_starts(length, tile, overlap):
     return starts
 
 
+def centered_pole_crop_box(box, image_size, minimum_size, padding_fraction):
+    """Expand a detection around its center to at least one native-resolution model tile."""
+    width,height=image_size
+    x1,y1,x2,y2=box
+    center_x=(x1+x2)/2; center_y=(y1+y2)/2
+    crop_w=min(width,max(minimum_size,math.ceil((x2-x1)*(1+2*padding_fraction))))
+    crop_h=min(height,max(minimum_size,math.ceil((y2-y1)*(1+2*padding_fraction))))
+    left=max(0,min(width-crop_w,math.floor(center_x-crop_w/2)))
+    top=max(0,min(height-crop_h,math.floor(center_y-crop_h/2)))
+    return (left,top,left+crop_w,top+crop_h)
+
+
 def infer_insulators(model, cfg, crop_specs, full_size, names, torch, pil_to_tensor,
-                     threshold, overlap, out_tiles, photo_dir):
+                     threshold, overlap):
     tile=int(cfg['crop_size']); W,H=full_size
     candidates=[]; tile_count=0
-    tiles_dir=photo_dir/'03_model_input_tiles'; tiles_dir.mkdir(parents=True,exist_ok=True)
     for pole_index, (crop, origin) in enumerate(crop_specs,1):
-        crop_dir=tiles_dir/f'pole_{pole_index:03d}'; crop_dir.mkdir(parents=True,exist_ok=True)
         cw,ch=crop.size
         for y in tile_starts(ch,tile,overlap):
             for x in tile_starts(cw,tile,overlap):
                 tile_img=Image.new('RGB',(tile,tile),(0,0,0))
                 tile_img.paste(crop.crop((x,y,min(cw,x+tile),min(ch,y+tile))),(0,0))
-                tile_img.save(crop_dir/f'tile_{x:06d}_{y:06d}.png')
                 tensor=pil_to_tensor(tile_img).float().div_(255.0)
                 with torch.inference_mode(): output=model([tensor])[0]
                 valid_w=min(tile,cw-x); valid_h=min(tile,ch-y)
@@ -317,7 +325,7 @@ def infer_insulators(model, cfg, crop_specs, full_size, names, torch, pil_to_ten
                     mx,my=mb['origin']; gx=origin[0]+x+mx; gy=origin[1]+y+my
                     global_box=[max(0,origin[0]+x+box[0]),max(0,origin[1]+y+box[1]),
                                 min(W,origin[0]+x+box[2]),min(H,origin[1]+y+box[3])]
-                    tile_name=str(crop_dir/f'tile_{x:06d}_{y:06d}.png')
+                    tile_name=f'pole_{pole_index:03d}/tile_x{x:06d}_y{y:06d}'
                     candidates.append({'label':label,'name':names[label],'score':float(score),
                         'box':global_box,'mask':mb['mask'],'origin':(gx,gy),'tile':tile_name,
                         'tile_sources':[tile_name],'pole_index':pole_index})
@@ -384,7 +392,7 @@ def draw_mask_overlay(image, gt_masks, preds, matched_preds, matched_gt, output,
 
 def main():
     p=argparse.ArgumentParser(description='Two-stage pole then insulator validation on full original photos')
-    for arg in ('pole-model','pole-coco','pole-images','pole-split-manifest','insulator-model','insulator-coco','insulator-images','insulator-split-manifest','out'):
+    for arg in ('pole-model','pole-coco','pole-images','pole-split-manifest','insulator-model','comparison-insulator-model','insulator-coco','insulator-images','insulator-split-manifest','out'):
         p.add_argument('--'+arg,required=True)
     p.add_argument('--pole-score-threshold',type=float,default=0.7); p.add_argument('--pole-nms-iou',type=float,default=0.35)
     p.add_argument('--pole-match-iou',type=float,default=0.3); p.add_argument('--insulator-score-threshold',type=float,default=0.7)
@@ -414,14 +422,18 @@ def main():
     if any(out.iterdir()): raise FileExistsError(f'Use a fresh --out prefix: {out}')
     pole_model=load_pole_model(args.pole_model,torch)
     iso_model,iso_cfg,labels=load_insulator_model(args.insulator_model,torch)
-    names_to_labels={v:k for k,v in labels.items()}
-    pole_metrics=[]; iso_metrics=[]; all_photos=[]; total_started=time.perf_counter()
+    old_iso_model,old_iso_cfg,old_labels=load_insulator_model(args.comparison_insulator_model,torch)
+    if int(old_iso_cfg['crop_size'])!=int(iso_cfg['crop_size']):
+        raise ValueError(f'Cannot compare models trained with different crop sizes: new={iso_cfg["crop_size"]}, old={old_iso_cfg["crop_size"]}')
+    common_names=sorted(set(labels.values())|set(old_labels.values()))
+    evaluation_labels={i+1:name for i,name in enumerate(common_names)}
+    names_to_labels={name:index for index,name in evaluation_labels.items()}
+    pole_metrics=[]; iso_metrics={'new':[],'old':[]}; all_photos=[]; total_started=time.perf_counter()
     print(f'TWO_STAGE_STARTED photos={len(records)} pole_validation={len(pole_rows)} insulator_validation={len(iso_rows)}',flush=True)
     for number,record in enumerate(records,1):
         source=record['source']; photo_key=f"{number:04d}_{safe_name(source['file_name'])}"
         photo_dir=out/'photos'/photo_key; photo_dir.mkdir(parents=True,exist_ok=True)
         original=source['path']
-        shutil.copy2(original,photo_dir/('00_original'+original.suffix))
         with Image.open(original) as src:
             raw=src.convert('RGB'); exif_orientation=src.getexif().get(274,1) or 1
             oriented=ImageOps.exif_transpose(src).convert('RGB')
@@ -443,81 +455,95 @@ def main():
             pole_metrics.append({'photo':photo_key,'tp':pstats['tp'],'fp':pstats['fp'],'fn':pstats['fn']})
         else: pstats={'tp':None,'fp':None,'fn':None,'matched_pred_indices':set(),'matched_gt_indices':set()}
         draw_box_overlay(oriented,pole_gts,pole_preds,pstats,photo_dir/'01_pole_detection.jpg',pole_gt_available)
-        (photo_dir/'01_pole_detection.json').write_text(json.dumps({'ground_truth_available':pole_gt_available,'predictions':pole_preds,'metrics':{k:v for k,v in pstats.items() if not isinstance(v,set)}},indent=2),encoding='utf-8')
         crops=[]
         crop_records=[]
-        crops_dir=photo_dir/'02_pole_crops'; crops_dir.mkdir(exist_ok=True)
         for i,pred in enumerate(pole_preds,1):
-            x1,y1,x2,y2=pred['box']; pad_x=round((x2-x1)*args.pole_padding_fraction); pad_y=round((y2-y1)*args.pole_padding_fraction)
-            box=(max(0,math.floor(x1-pad_x)),max(0,math.floor(y1-pad_y)),min(W,math.ceil(x2+pad_x)),min(H,math.ceil(y2+pad_y)))
+            box=centered_pole_crop_box(pred['box'],(W,H),int(iso_cfg['crop_size']),args.pole_padding_fraction)
             if box[2]<=box[0] or box[3]<=box[1]: continue
             crop=oriented.crop(box)
-            crop_name=f'pole_{i:03d}_score_{pred["score"]:.2f}.png'
-            crop.save(crops_dir/crop_name)
             crops.append((crop,(box[0],box[1])))
-            crop_records.append({'crop_file':f'02_pole_crops/{crop_name}',
-                'pole_prediction_index':i,'score':pred['score'],
+            crop_records.append({'pole_prediction_index':i,'score':pred['score'],
                 'pole_box_xyxy':[round(float(v),1) for v in pred['box']],
                 'crop_box_xyxy':list(box),'crop_size':[crop.width,crop.height],
                 'padding_fraction':args.pole_padding_fraction})
-        (photo_dir/'02_pole_crops.json').write_text(json.dumps(crop_records,indent=2),encoding='utf-8')
-        iso_preds,tile_count,merged_duplicates=infer_insulators(iso_model,iso_cfg,crops,(W,H),labels,torch,pil_to_tensor,args.insulator_score_threshold,args.tile_overlap,None,photo_dir)
+        iso_preds,tile_count,merged_duplicates=infer_insulators(iso_model,iso_cfg,crops,(W,H),labels,torch,pil_to_tensor,args.insulator_score_threshold,args.tile_overlap)
+        old_iso_preds,old_tile_count,old_merged_duplicates=infer_insulators(old_iso_model,old_iso_cfg,crops,(W,H),old_labels,torch,pil_to_tensor,args.insulator_score_threshold,args.tile_overlap)
         iso_gt_available=record['insulator'] is not None
         gt_masks=load_insulator_gt(record['insulator'],names_to_labels,(W,H)) if iso_gt_available else []
         if iso_gt_available:
-            per_class,matrix,matches,gtmatches=match_masks(iso_preds,gt_masks,args.mask_match_iou,labels)
-            iso_photo_metrics={name:{key:int(counts.get(key,0)) for key in ('tp','fp','fn')}
-                               for name,counts in per_class.items()}
-            summary={'photo':photo_key,'per_class':iso_photo_metrics,'confusion_matrix':matrix}
-            iso_metrics.append(summary)
-        else: matches=set(); gtmatches=set(); matrix=None; iso_photo_metrics=None
-        # Convert prediction masks to explicit cropped PNG artifacts before rendering.
-        masks_dir=photo_dir/'04_instance_masks'; masks_dir.mkdir(exist_ok=True)
-        mask_files=[]
-        for i,pred in enumerate(iso_preds,1):
-            mask_path=masks_dir/f'instance_{i:04d}_{pred["name"]}_{pred["score"]:.2f}.png'
-            pred['mask'].save(mask_path); mask_files.append(str(mask_path.relative_to(photo_dir)))
-        (photo_dir/'03_insulator_predictions.json').write_text(json.dumps([
-            {'class':p['name'],'score':p['score'],'box_xyxy':[round(float(v),1) for v in p['box']],
-             'mask_origin_xy':list(p['origin']),'tile':str(Path(p['tile']).relative_to(photo_dir)),
-             'merged_tile_sources':[str(Path(tile).relative_to(photo_dir)) for tile in p['tile_sources']],
-             'merged_duplicate_count':len(p['tile_sources'])-1,
-             'pole_crop_index':p['pole_index'],'matched_gt':p.get('matched_gt'),
-             'mask_iou':p.get('match_iou'),'mask_file':mask_files[i]}
-            for i,p in enumerate(iso_preds)],indent=2),encoding='utf-8')
-        draw_mask_overlay(oriented,gt_masks,iso_preds,matches,gtmatches,photo_dir/'05_insulator_masks_full_image.jpg',iso_gt_available)
+            for prediction in [*iso_preds,*old_iso_preds]:
+                prediction['label']=names_to_labels[prediction['name']]
+            new_per_class,new_matrix,matches,gtmatches=match_masks(iso_preds,gt_masks,args.mask_match_iou,evaluation_labels)
+            old_per_class,old_matrix,old_matches,old_gtmatches=match_masks(old_iso_preds,gt_masks,args.mask_match_iou,evaluation_labels)
+            new_photo_metrics={name:{key:int(counts.get(key,0)) for key in ('tp','fp','fn')}
+                               for name,counts in new_per_class.items()}
+            old_photo_metrics={name:{key:int(counts.get(key,0)) for key in ('tp','fp','fn')}
+                               for name,counts in old_per_class.items()}
+            iso_metrics['new'].append({'photo':photo_key,'per_class':new_photo_metrics,'confusion_matrix':new_matrix})
+            iso_metrics['old'].append({'photo':photo_key,'per_class':old_photo_metrics,'confusion_matrix':old_matrix})
+        else:
+            matches=set(); gtmatches=set(); old_matches=set(); old_gtmatches=set(); new_matrix=None; old_matrix=None
+            new_photo_metrics=None; old_photo_metrics=None
+        draw_mask_overlay(oriented,gt_masks,iso_preds,matches,gtmatches,photo_dir/'02_insulator_masks.jpg',iso_gt_available)
         for gt in gt_masks: gt['mask'].close()
         oriented.close(); raw.close()
-        (photo_dir/'stage_manifest.json').write_text(json.dumps({
-            'source_file':source['file_name'],'original_copy':('00_original'+original.suffix),
-            'raw_size':list(raw_size),'oriented_size':[W,H],'pixel_resizing_applied':False,
-            'pole_overlay':'01_pole_detection.jpg','pole_crops_directory':'02_pole_crops',
-            'pole_crops_metadata':'02_pole_crops.json',
-            'insulator_tiles_directory':'03_model_input_tiles','insulator_predictions':'03_insulator_predictions.json',
-            'mask_files_directory':'04_instance_masks','full_image_mask_overlay':'05_insulator_masks_full_image.jpg',
-            'pole_ground_truth_available':pole_gt_available,'insulator_ground_truth_available':iso_gt_available,
-            'pole_metrics':{'tp':pstats['tp'],'fp':pstats['fp'],'fn':pstats['fn']},
-            'insulator_metrics_per_class':iso_photo_metrics},indent=2),encoding='utf-8')
+        pole_prediction_records=[{'box_xyxy':[round(float(v),1) for v in pred['box']],
+            'score':pred['score'],'matched_gt':pred.get('matched_gt'),'box_iou':pred.get('iou')}
+            for pred in pole_preds]
+        insulator_prediction_records=[{'class':pred['name'],'score':pred['score'],
+            'box_xyxy':[round(float(v),1) for v in pred['box']],
+            'mask_origin_xy':list(pred['origin']),'mask_size':list(pred['mask'].size),
+            'merged_tile_sources':pred['tile_sources'],'merged_duplicate_count':len(pred['tile_sources'])-1,
+            'pole_crop_index':pred['pole_index'],'matched_gt':pred.get('matched_gt'),
+            'mask_iou':pred.get('match_iou')} for pred in iso_preds]
+        old_insulator_prediction_records=[{'class':pred['name'],'score':pred['score'],
+            'box_xyxy':[round(float(v),1) for v in pred['box']],
+            'merged_duplicate_count':len(pred['tile_sources'])-1,
+            'matched_gt':pred.get('matched_gt'),'mask_iou':pred.get('match_iou')}
+            for pred in old_iso_preds]
         photo_record={'photo':photo_key,'source_file':source['file_name'],'raw_size':list(raw_size),'oriented_size':[W,H],
+            'output_images':[f'photos/{photo_key}/01_pole_detection.jpg',f'photos/{photo_key}/02_insulator_masks.jpg'],
             'pole_ground_truth_available':pole_gt_available,'insulator_ground_truth_available':iso_gt_available,
             'pole_predictions':len(pole_preds),'pole_crop_count':len(crops),'insulator_tiles':tile_count,'insulator_predictions':len(iso_preds),
             'insulator_tile_duplicates_merged':merged_duplicates,
+            'old_insulator_tiles':old_tile_count,'old_insulator_predictions':len(old_iso_preds),
+            'old_insulator_tile_duplicates_merged':old_merged_duplicates,
+            'pole_crop_regions':crop_records,'pole_prediction_details':pole_prediction_records,
+            'new_insulator_prediction_details':insulator_prediction_records,
+            'old_insulator_prediction_details':old_insulator_prediction_records,
             'pole_metrics':{'tp':pstats['tp'],'fp':pstats['fp'],'fn':pstats['fn']},
-            'insulator_metrics_per_class':iso_photo_metrics,'insulator_confusion_matrix':matrix}
+            'new_insulator_metrics_per_class':new_photo_metrics,
+            'old_insulator_metrics_per_class':old_photo_metrics,
+            'new_insulator_confusion_matrix':new_matrix,'old_insulator_confusion_matrix':old_matrix}
         all_photos.append(photo_record)
         for crop,_ in crops: crop.close()
-        print(f'TWO_STAGE_PHOTO_OK {number}/{len(records)} file={source["file_name"]} poles={len(pole_preds)} crops={len(crops)} iso_tiles={tile_count} masks={len(iso_preds)} merged_duplicates={merged_duplicates}',flush=True)
+        print(f'TWO_STAGE_PHOTO_OK {number}/{len(records)} file={source["file_name"]} poles={len(pole_preds)} crops={len(crops)} new_masks={len(iso_preds)} old_masks={len(old_iso_preds)} merged_new={merged_duplicates} merged_old={old_merged_duplicates}',flush=True)
     pole_totals={k:sum(r[k] for r in pole_metrics) for k in ('tp','fp','fn')}
-    iso_totals={name:{k:sum(r['per_class'].get(name,{}).get(k,0) for r in iso_metrics) for k in ('tp','fp','fn')} for name in labels.values()}
-    for counts in [pole_totals,*iso_totals.values()]:
+    iso_totals={}; iso_matrices={}
+    for version in ('new','old'):
+        iso_totals[version]={name:{k:sum(row['per_class'].get(name,{}).get(k,0) for row in iso_metrics[version])
+                                    for k in ('tp','fp','fn')} for name in common_names}
+        for counts in iso_totals[version].values():
+            counts['precision']=counts['tp']/max(1,counts['tp']+counts['fp'])
+            counts['recall']=counts['tp']/max(1,counts['tp']+counts['fn'])
+            counts['f1']=2*counts['precision']*counts['recall']/max(1e-12,counts['precision']+counts['recall'])
+        label_ids=sorted(evaluation_labels)
+        matrix={str(r):{str(c):0 for c in [0,*label_ids]} for r in [0,*label_ids]}
+        for row in iso_metrics[version]:
+            for actual,cols in row['confusion_matrix'].items():
+                for predicted,value in cols.items(): matrix[actual][predicted]+=value
+        iso_matrices[version]=matrix
+    for counts in [pole_totals]:
         counts['precision']=counts['tp']/max(1,counts['tp']+counts['fp'])
         counts['recall']=counts['tp']/max(1,counts['tp']+counts['fn'])
         counts['f1']=2*counts['precision']*counts['recall']/max(1e-12,counts['precision']+counts['recall'])
     summary={'images_processed':len(records),'pole_thresholds':{'score':args.pole_score_threshold,'nms_iou':args.pole_nms_iou,'match_iou':args.pole_match_iou},
       'insulator_thresholds':{'score':args.insulator_score_threshold,'mask_match_iou':args.mask_match_iou,'tile_size':int(iso_cfg['crop_size']),'overlap':args.tile_overlap},
-      'pole_validation_images_scored':len(pole_metrics),'pole_totals':pole_totals,'insulator_validation_images_scored':len(iso_metrics),
-      'insulator_totals':iso_totals,'elapsed_seconds':time.perf_counter()-total_started,'photos':all_photos}
-    (out/'two_stage_summary.json').write_text(json.dumps(summary,indent=2,allow_nan=False),encoding='utf-8')
+      'pole_validation_images_scored':len(pole_metrics),'pole_totals':pole_totals,
+      'insulator_validation_images_scored':{version:len(iso_metrics[version]) for version in ('new','old')},
+      'insulator_models':{'new':{'model':args.insulator_model,'per_class_totals':iso_totals['new']},
+                          'old':{'model':args.comparison_insulator_model,'per_class_totals':iso_totals['old']}},
+      'insulator_confusion_matrices':iso_matrices,'elapsed_seconds':time.perf_counter()-total_started,'photos':all_photos}
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -526,18 +552,35 @@ def main():
     for y in range(2):
         for x in range(2): ax.text(x,y,str(pm[y][x]),ha='center',va='center')
     fig.tight_layout(); fig.savefig(out/'pole_confusion_matrix.png',dpi=160); plt.close(fig)
-    label_ids=sorted(labels)
-    matrix={str(r):{str(c):0 for c in [0,*label_ids]} for r in [0,*label_ids]}
-    for row in iso_metrics:
-        for actual,cols in row['confusion_matrix'].items():
-            for pred,value in cols.items(): matrix[actual][pred]+=value
-    vals=[[matrix[str(r)][str(c)] for c in [0,*label_ids]] for r in [0,*label_ids]]
-    ticklabels=['background']+[labels[i] for i in label_ids]
-    fig,ax=plt.subplots(figsize=(max(7,len(label_ids)+2),max(6,len(label_ids)+1))); ax.imshow(vals,cmap='Blues'); ax.set_xticks(range(len(ticklabels)),labels=ticklabels,rotation=35,ha='right'); ax.set_yticks(range(len(ticklabels)),labels=ticklabels); ax.set_xlabel('Predicted'); ax.set_ylabel('Actual'); ax.set_title(f'Insulator masks, score ≥ {args.insulator_score_threshold}, mask IoU ≥ {args.mask_match_iou}')
-    for y in range(len(ticklabels)):
-        for x in range(len(ticklabels)): ax.text(x,y,str(vals[y][x]),ha='center',va='center')
-    fig.tight_layout(); fig.savefig(out/'insulator_confusion_matrix.png',dpi=160); plt.close(fig)
-    print(f'TWO_STAGE_DONE out={args.out} pole={pole_totals} insulator={iso_totals}',flush=True)
+    label_ids=sorted(evaluation_labels)
+    ticklabels=['background']+[evaluation_labels[i] for i in label_ids]
+    for version,title in (('new','New isolator model'),('old','Previous isolator model')):
+        matrix=iso_matrices[version]
+        vals=[[matrix[str(r)][str(c)] for c in [0,*label_ids]] for r in [0,*label_ids]]
+        fig,ax=plt.subplots(figsize=(max(7,len(label_ids)+2),max(6,len(label_ids)+1)))
+        ax.imshow(vals,cmap='Blues'); ax.set_xticks(range(len(ticklabels)),labels=ticklabels,rotation=35,ha='right'); ax.set_yticks(range(len(ticklabels)),labels=ticklabels); ax.set_xlabel('Predicted'); ax.set_ylabel('Actual'); ax.set_title(f'{title}, score ≥ {args.insulator_score_threshold}, mask IoU ≥ {args.mask_match_iou}')
+        for y in range(len(ticklabels)):
+            for x in range(len(ticklabels)): ax.text(x,y,str(vals[y][x]),ha='center',va='center')
+        fig.tight_layout(); fig.savefig(out/f'insulator_confusion_matrix_{version}.png',dpi=160); plt.close(fig)
+    metric_names=['precision','recall','f1']; count_names=['tp','fp','fn']
+    overall={version:{name:sum(iso_totals[version][label][name] for label in common_names)
+                      for name in (*metric_names,*count_names)} for version in ('new','old')}
+    for version in ('new','old'):
+        c=overall[version]; c['precision']=c['tp']/max(1,c['tp']+c['fp']); c['recall']=c['tp']/max(1,c['tp']+c['fn'])
+        c['f1']=2*c['precision']*c['recall']/max(1e-12,c['precision']+c['recall'])
+    summary['insulator_overall_comparison']=overall
+    (out/'two_stage_summary.json').write_text(json.dumps(summary,indent=2,allow_nan=False),encoding='utf-8')
+    fig,axes=plt.subplots(1,2,figsize=(11,4.5))
+    x=range(len(metric_names)); width=0.36
+    axes[0].bar([i-width/2 for i in x],[overall['old'][name] for name in metric_names],width,label='Previous')
+    axes[0].bar([i+width/2 for i in x],[overall['new'][name] for name in metric_names],width,label='New')
+    axes[0].set_xticks(list(x),labels=metric_names); axes[0].set_ylim(0,1); axes[0].set_title('Validation quality'); axes[0].legend()
+    x2=range(len(count_names))
+    axes[1].bar([i-width/2 for i in x2],[overall['old'][name] for name in count_names],width,label='Previous')
+    axes[1].bar([i+width/2 for i in x2],[overall['new'][name] for name in count_names],width,label='New')
+    axes[1].set_xticks(list(x2),labels=count_names); axes[1].set_title('Object counts')
+    fig.tight_layout(); fig.savefig(out/'insulator_model_comparison.png',dpi=160); plt.close(fig)
+    print(f'TWO_STAGE_DONE out={args.out} pole={pole_totals} insulator_comparison={overall}',flush=True)
 
 
 if __name__=='__main__': main()
