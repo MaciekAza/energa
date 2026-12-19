@@ -1,0 +1,51 @@
+PIPELINE WALIDACYJNY DWUETAPOWY — SLUP, POTEM IZOLATORY
+
+Co robi pipeline
+1. Laduje oryginalne zdjecia z walidacyjnych splitow obu modeli.
+2. Najpierw uruchamia detektor GORA_SLUPA na calym zdjeciu. Detections sa filtrowane confidence 0.70 i NMS IoU 0.35.
+3. Dla kazdego wykrytego slupa zapisuje wycinek z 20% marginesem.
+4. Izolatory wykrywa tylko na wycinkach slupow. Nie zmienia rozmiaru pikseli. Wycinki sa dzielone na kafelki 640x640 z zakladka 128 px, zgodnie z rozmiarem uzytym przy treningu segmentera.
+   Predykcje tego samego izolatora z nachodzacych kafelkow sa scalane po nakladaniu masek. Zapis scalonych kafelkow i liczbe polaczonych duplikatow znajdziesz w JSON-ie predykcji i podsumowaniu zdjecia.
+5. Zapisuje oryginal, wynik slupow, kazdy wycinek, wejscia kafelkowe, maski izolatorow, pelny overlay i metryki.
+
+Budowanie obrazu — tylko raz
+1. Wgraj isolator_crops_two_stage_v1.zip do glownego poziomu bucketa images_code_prj-d-fotodron-02-7f169c.
+2. W Cloud Build API Explorer uruchom projects.locations.builds.create. Wklej build-request-two-stage.json. Dla parent uzyj projects/prj-d-fotodron-02-7f169c/locations/europe-central2, a projectId prj-d-fotodron-02-7f169c.
+3. Poczekaj na SUCCESS. Nowy obraz to europe-central2-docker.pkg.dev/prj-d-fotodron-02-7f169c/dockertest/isolator-crops:two-stage-v1.
+
+Uruchomienie w Vertex AI
+1. Utworz Custom training job w regionie europe-central2.
+2. Wybierz Custom container i obraz two-stage-v1.
+3. W polu Arguments wklej kazdy wiersz z two_stage_validation_arguments.txt jako osobny argument. Nie uzywaj pola Command.
+4. Ustaw Worker Pool 0, jedna replika n1-standard-4 bez GPU. Argument `--threads=4` ustawia watki CPU wewnatrz tej jednej maszyny, nie uruchamia czterech maszyn. To jest inferencja na pelnych zdjeciach, wiec job moze trwac wiele godzin. Nie ustawiaj limitu zdjec, jesli chcesz wszystkie walidacyjne.
+5. Uruchom i obserwuj logi TWO_STAGE_STARTED, TWO_STAGE_PHOTO_OK i TWO_STAGE_DONE.
+
+Modele i walidacje w argumentach
+- Slupy: I/slop_zdiecia/runs/pole_head_detector-v2/model.pt i jego split_manifest.json.
+- Izolatory: I/runs/isolator-v2-ep3-v2/model.pt i jego split_manifest.json.
+- Dane slupow: I/slop_zdiecia/pole_coco_gcp/.
+- Dane izolatorow: I/annotationsv2/coco_instance_segmentation.json oraz I/imagesv2/images/.
+Pipeline bierze unie walidacyjnych splitow. Jesli ta sama nazwa zdjecia jest w obu splitach, laczy etykiety, o ile wymiary sa zgodne. Metryki kazdego etapu liczy tylko tam, gdzie dostepne sa jego reczne oznaczenia.
+
+Wyniki
+gs://images_prj-d-fotodron-02-7f169c/I/runs/two-stage-validation-v1/
+- photos/<zdjecie>/00_original.<rozszerzenie> — kopia oryginalnego pliku bez zmian.
+- 01_pole_detection.jpg oraz 01_pole_detection.json — pelne zdjecie, ramki i TP/FP/FN.
+- 02_pole_crops/ oraz 02_pole_crops.json — wycinki w oryginalnych pikselach i ich dokladne polozenie wzgledem oryginalu.
+- 03_model_input_tiles/ — kazdy kafelek 640x640 faktycznie podany segmenterowi.
+- 03_insulator_predictions.json — klasa, confidence, ramka, dopasowanie, plik maski oraz kafelki scalone jako duplikaty.
+- 04_instance_masks/ — maski wycinkowe PNG poszczegolnych predykcji.
+- 05_insulator_masks_full_image.jpg — maski naniesione na cale zdjecie w oryginalnym rozmiarze.
+- stage_manifest.json — kolejnosc etapow, wymiary i sciezki plikow.
+- pole_confusion_matrix.png, insulator_confusion_matrix.png i two_stage_summary.json — podsumowanie TP/FP/FN.
+
+Kolory
+- Zielony kontur — reczne oznaczenie GT.
+- Niebieski/cyjan — TP, wykrycie dopasowane do GT.
+- Czerwony — FP, predykcja bez dopasowania.
+- Fioletowy napis FN — oznaczony obiekt bez dopasowanej predykcji.
+- Bursztynowy — predykcja na zdjeciu, dla ktorego nie ma GT danego modelu. Nie jest liczona jako FP.
+
+Prog confidence wynosi 0.70 dla slupow i 0.60 dla izolatorow, aby na poczatku preferowac nizsza liczbe pominiec. Dopasowanie slupa uzywa bbox IoU 0.30. Dopasowanie izolatora uzywa mask IoU 0.30. Zmieniaja one ocene TP/FP/FN, nie wagi ani predykcje modeli. Maski tej samej klasy z tego samego wycinka slupa sa scalane, gdy ich pokrycie wskazuje na ponowna predykcje w zakladce kafelkow. Obrazy zrodlowe nie sa skalowane. Przy EXIF wynik moze zostac obrocony do orientacji zgodnej z adnotacjami, ale oryginalna kopia pozostaje nietknieta.
+
+Nie uruchamialem joba w GCP ani nie przesylalem ZIP-a. Pliki sa przygotowane lokalnie i wymagaja uploadu oraz uruchomienia przez Twoj panel GCP. Przed startem potwierdz, ze folder wynikowy jest nowy/pusty i konto uslugi Vertex ma prawo odczytu obu zbiorow oraz zapisu do I/runs/.

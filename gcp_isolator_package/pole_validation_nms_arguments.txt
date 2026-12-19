@@ -7,8 +7,9 @@ predict-pole-validation
 --score-threshold=0.7
 --nms-iou=0.35
 --match-iou=0.3
---thresholds=0.3,0.5,0.6,0.7,0.8,0.9,0.95
+--thresholds=0.7
 --threads=4
+
 
 
 
